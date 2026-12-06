@@ -1,0 +1,27 @@
+# ==============================================================================
+# KORSIS (KRSS) — NONPRODUCTION EXAMPLE MAINNET LAUNCH CONFIGURATION
+# ==============================================================================
+# WARNING: THIS FILE IS A NONPRODUCTION EXAMPLE TEMPLATE ONLY.
+# DO NOT USE THIS EXAMPLE ANCHOR FOR PRODUCTION MAINNET.
+# The authoritative mainnet configuration will be published ONLY after the
+# predetermined Bitcoin target height is reached and dual-explorer hash
+# agreement is observed (see docs/MAINNET_LAUNCH.md).
+# ==============================================================================
+
+format_version = 1
+status = "nonproduction-example"
+project = "Korsis (KRSS)"
+network = "mainnet"
+chain_id = 0x4B520000
+software_version = "1.0.1"
+p2p_protocol_version = 3
+
+# Placeholder target height & example non-zero hash (NONPRODUCTION; rejected by korsis-node).
+btc_target_height = 0
+genesis_anchor = "1111111111111111111111111111111111111111111111111111111111111111"
+
+# Consensus parameter identification (informational verification fields)
+pow_algorithm = "KorsisHash-v1 (Argon2id 16384 KiB, t=1, p=1 + SHA3-256)"
+target_block_secs = 60
+asert_halflife_secs = 14400
+max_supply_quanta = 2100000000000000

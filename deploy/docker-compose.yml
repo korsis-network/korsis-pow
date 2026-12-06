@@ -1,0 +1,19 @@
+services:
+  seed-node:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["--devnet", "--rpc-addr", "0.0.0.0:8545", "--p2p-addr", "0.0.0.0:30333", "--data-dir", "/data"]
+    ports: ["8545:8545", "30333:30333"]
+    volumes: ["seed_data:/data"]
+  miner-1:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["--devnet", "--rpc-addr", "0.0.0.0:8545", "--p2p-addr", "0.0.0.0:30333", "--peers", "seed-node:30333", "--mine", "--miner-address", "krss1_0000000000000000000000000000000000000000000000000000000000000001", "--threads", "2", "--data-dir", "/data"]
+    ports: ["8546:8545"]
+    depends_on: [seed-node]
+    volumes: ["m1_data:/data"]
+  miner-2:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["--devnet", "--rpc-addr", "0.0.0.0:8545", "--p2p-addr", "0.0.0.0:30333", "--peers", "seed-node:30333", "--mine", "--miner-address", "krss1_0000000000000000000000000000000000000000000000000000000000000002", "--threads", "2", "--data-dir", "/data"]
+    ports: ["8547:8545"]
+    depends_on: [seed-node]
+    volumes: ["m2_data:/data"]
+volumes: { seed_data: {}, m1_data: {}, m2_data: {} }

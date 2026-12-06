@@ -1,0 +1,22 @@
+[package]
+name = "korsis-wallet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+korsis-cryptography = { path = "../cryptography" }
+korsis-protocol = { path = "../protocol" }
+fips204.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+argon2.workspace = true
+aes-gcm.workspace = true
+rand.workspace = true
+hex.workspace = true
+ureq.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

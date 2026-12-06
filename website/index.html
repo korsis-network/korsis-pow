@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Korsis (KRSS) — Post-Quantum Proof-of-Work Layer-1</title>
+<style>
+:root{
+  --bg:#060911;--bg2:#0B1120;--card:#11192C;--card-hover:#162038;
+  --text:#F8FAFC;--muted:#94A3B8;--gold:#F59E0B;--gold-soft:rgba(245,158,11,.14);
+  --cyan:#38BDF8;--cyan-soft:rgba(56,189,248,.12);--green:#34D399;--border:#1E293B;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+  background:radial-gradient(circle at 18% 8%,rgba(56,189,248,.10),transparent 35%),
+             radial-gradient(circle at 82% 14%,rgba(245,158,11,.09),transparent 38%),var(--bg);
+  color:var(--text);line-height:1.65;-webkit-font-smoothing:antialiased;
+}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline}
+header{
+  position:sticky;top:0;z-index:20;backdrop-filter:blur(14px);
+  background:rgba(6,9,17,.82);border-bottom:1px solid var(--border);
+  padding:.95rem 6%;display:flex;justify-content:space-between;align-items:center;gap:1rem;
+}
+.brand{display:flex;align-items:center;gap:.65rem;font-weight:800;letter-spacing:.03em;font-size:1.05rem}
+.brand-dot{width:10px;height:10px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--cyan));box-shadow:0 0 12px var(--gold)}
+nav{display:flex;gap:1.35rem;flex-wrap:wrap;font-size:.92rem}
+nav a{color:var(--muted);font-weight:500}
+nav a:hover{color:var(--text);text-decoration:none}
+.wrap{max-width:1120px;margin:0 auto;padding:0 6%}
+.hero{padding:5rem 0 3.2rem;text-align:center}
+.pill{
+  display:inline-flex;align-items:center;gap:.5rem;padding:.38rem .85rem;border-radius:999px;
+  background:var(--gold-soft);border:1px solid rgba(245,158,11,.35);
+  color:var(--gold);font-size:.78rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+}
+h1{font-size:clamp(2.3rem,5.2vw,4.1rem);line-height:1.08;letter-spacing:-.025em;margin:1.2rem auto .9rem;max-width:860px}
+.grad{background:linear-gradient(120deg,#FDE68A,var(--gold) 45%,var(--cyan));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.lead{color:var(--muted);font-size:clamp(1.02rem,1.8vw,1.2rem);max-width:700px;margin:0 auto 2rem}
+.cta-row{display:flex;justify-content:center;gap:.9rem;flex-wrap:wrap}
+.btn{
+  display:inline-block;padding:.82rem 1.45rem;border-radius:10px;font-weight:700;font-size:.95rem;
+  border:1px solid transparent;cursor:pointer;transition:transform .12s ease,background .15s ease;
+}
+.btn:hover{transform:translateY(-1px);text-decoration:none}
+.btn-primary{background:linear-gradient(135deg,var(--gold),#D97706);color:#090D16}
+.btn-ghost{background:var(--card);color:var(--text);border-color:var(--border)}
+.btn-ghost:hover{background:var(--card-hover)}
+.badges{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.85rem;
+  margin:2.8rem 0 1rem;
+}
+.badge-card{
+  background:rgba(17,25,44,.75);border:1px solid var(--border);border-radius:12px;padding:1rem 1.15rem;text-align:left;
+}
+.badge-card small{color:var(--cyan);font-weight:700;font-size:.73rem;letter-spacing:.05em;text-transform:uppercase}
+.badge-card strong{display:block;font-size:1.02rem;margin:.2rem 0}
+.badge-card span{color:var(--muted);font-size:.86rem}
+section{padding:3.4rem 0;border-top:1px solid rgba(30,41,59,.65)}
+h2{font-size:clamp(1.6rem,3vw,2.2rem);letter-spacing:-.02em;margin-bottom:.6rem}
+.sub{color:var(--muted);max-width:720px;margin-bottom:2rem}
+.grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1.15rem}
+.card{
+  background:var(--card);border:1px solid var(--border);border-radius:14px;padding:1.4rem;
+}
+.card h3{font-size:1.1rem;margin-bottom:.45rem}
+.card p{color:var(--muted);font-size:.94rem}
+.tag{display:inline-block;font-size:.72rem;font-weight:700;padding:.2rem .55rem;border-radius:6px;margin-bottom:.7rem;background:var(--cyan-soft);color:var(--cyan)}
+.tag-gold{background:var(--gold-soft);color:var(--gold)}
+.tag-green{background:rgba(52,211,153,.13);color:var(--green)}
+details{
+  margin-top:1.15rem;background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:1rem 1.2rem;
+}
+summary{cursor:pointer;font-weight:700;color:var(--cyan);list-style:none;display:flex;justify-content:space-between;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.2rem;color:var(--gold)}
+details[open] summary::after{content:"−"}
+details .deep{margin-top:.85rem;color:var(--muted);font-size:.93rem}
+details ul{margin:.5rem 0 .2rem 1.2rem}
+details li{margin:.32rem 0}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
+pre{
+  background:#030712;border:1px solid var(--border);border-radius:10px;
+  padding:1rem;overflow-x:auto;font-size:.86rem;color:#E2E8F0;margin-top:.85rem;
+}
+.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.95rem;margin-bottom:1.25rem}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:1.15rem}
+.stat label{display:block;color:var(--muted);font-size:.82rem}
+.stat .val{font-size:1.38rem;font-weight:800;color:var(--cyan);margin-top:.2rem}
+.stat .val-gold{color:var(--gold)}
+.stat .val-green{color:var(--green)}
+.bar-wrap{background:#030712;border:1px solid var(--border);border-radius:999px;height:12px;overflow:hidden;margin:.6rem 0 1.4rem}
+.bar-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--gold),var(--cyan));transition:width .4s ease}
+.controls{display:flex;gap:.65rem;flex-wrap:wrap;margin:.75rem 0}
+input{
+  padding:.72rem .9rem;background:#030712;color:var(--text);border:1px solid #334155;
+  border-radius:9px;font-size:.93rem;flex:1;min-width:220px;
+}
+.proof-box{
+  margin-top:1.4rem;background:var(--bg2);border:1px solid rgba(52,211,153,.35);
+  border-radius:14px;padding:1.3rem;
+}
+.proof-status{font-weight:700;margin-top:.65rem;font-size:.95rem}
+.compare{width:100%;border-collapse:collapse;margin-top:1rem;font-size:.92rem}
+.compare th,.compare td{padding:.85rem .95rem;border-bottom:1px solid var(--border);text-align:left}
+.compare th{color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.05em}
+.ok{color:var(--green);font-weight:700}
+.warn{color:#F87171;font-weight:700}
+footer{padding:2.6rem 6%;border-top:1px solid var(--border);color:var(--muted);font-size:.88rem;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-dot"></span>KORSIS <span style="color:var(--gold)">KRSS</span></div>
+  <nav>
+    <a href="#why">Cryptography</a>
+    <a href="#everyday">L1 Vaults</a>
+    <a href="#deep-dives">Architecture</a>
+    <a href="#explorer">Node Inspector</a>
+    <a href="#mine">Run a Node</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="pill">Zero Premine • 21M Cap • NIST FIPS 203 / 204 / 205</div>
+    <h1>Post-Quantum <span class="grad">Proof-of-Work</span> Layer-1 in Rust.</h1>
+    <p class="lead">
+      Korsis (KRSS) replaces quantum-vulnerable <code>secp256k1</code> and <code>Ed25519</code> signatures with NIST ML-DSA-65, SLH-DSA-128s cold-vault clawbacks, ML-KEM-768 encrypted P2P, and native Layer-1 spending allowances.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#mine">Build &amp; Mine</a>
+      <a class="btn btn-ghost" href="#explorer">Verify Genesis Proof</a>
+      <a class="btn btn-ghost" href="../docs/WHITEPAPER.md">Read White Paper</a>
+    </div>
+
+    <div class="badges">
+      <div class="badge-card">
+        <small>NIST FIPS 203</small>
+        <strong>ML-KEM-768 P2P</strong>
+        <span>Every node connection is mutually authenticated and post-quantum encrypted.</span>
+      </div>
+      <div class="badge-card">
+        <small>NIST FIPS 204</small>
+        <strong>ML-DSA-65 + Pubkey Cache</strong>
+        <span>Quantum-proof signatures with on-chain key caching cutting tx size by ~37%.</span>
+      </div>
+      <div class="badge-card">
+        <small>NIST FIPS 205</small>
+        <strong>SLH-DSA Cold Clawback</strong>
+        <span>Purely hash-based recovery keys that can claw back stolen unvaults even at 0 balance.</span>
+      </div>
+      <div class="badge-card">
+        <small>7-Day Fair Launch</small>
+        <strong>Zero Premine • 21M Cap</strong>
+        <span>Memory-hardened KorsisHash-v1 (Argon2id 16 MiB) anchored to a future Bitcoin block (dual-explorer verified).</span>
+      </div>
+    </div>
+  </div>
+
+  <section id="why">
+    <h2>Post-Quantum Cryptography From Block 0</h2>
+    <p class="sub">
+      Legacy blockchains rely on elliptic-curve signatures (<code>secp256k1</code> ECDSA/Schnorr and <code>Ed25519</code>) vulnerable to Shor's algorithm once public keys appear on-chain. Korsis builds NIST post-quantum primitives directly into consensus.
+    </p>
+    <div class="grid-3">
+      <div class="card">
+        <span class="tag tag-gold">Exposed Public Keys</span>
+        <h3>No Emergency Hard-Fork Migration</h3>
+        <p>Reused addresses and pending mempool transactions on elliptic-curve chains expose public keys directly. Korsis uses PQ keys from genesis.</p>
+      </div>
+      <div class="card">
+        <span class="tag">NIST PQC Trifecta</span>
+        <h3>FIPS 203, 204 &amp; 205 Native</h3>
+        <p>ML-KEM-768 encrypted P2P, ML-DSA-65 primary signatures with ~37% on-chain pubkey caching, and SLH-DSA-SHA2-128s hash-based cold recovery.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-green">Crypto Agility</span>
+        <h3>Dual-Family Assumption Hedge</h3>
+        <p>If structured lattice assumptions are ever weakened, SLH-DSA-128s provides a live, purely hash-based fallback already active in consensus.</p>
+      </div>
+    </div>
+
+    <table class="compare">
+      <thead>
+        <tr><th>Layer</th><th>Legacy L1s (secp256k1 / Ed25519)</th><th>Korsis (KRSS)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Transaction Signatures</td><td class="warn">ECDSA / Schnorr / Ed25519 (Quantum-Vulnerable)</td><td class="ok">NIST FIPS 204 ML-DSA-65 (~37% cached) + FIPS 205 SLH-DSA-128s</td></tr>
+        <tr><td>Signature Footprint (Trade-off)</td><td class="ok">64 bytes</td><td>3,309 B (ML-DSA-65) / 7,856 B (SLH-DSA) + segregated witness_root</td></tr>
+        <tr><td>Network Transport</td><td class="warn">Plaintext P2P or Classical TLS</td><td class="ok">Mutually Authenticated ML-DSA-65 + ML-KEM-768 + AES-256-GCM</td></tr>
+        <tr><td>Mining Fairness</td><td class="warn">Industrial ASIC Farms / Premine</td><td class="ok">0% Premine • Memory-Hardened Argon2id (16 MiB) • 7-Day BTC Genesis Anchor</td></tr>
+        <tr><td>Layer-1 Custody</td><td class="warn">All-or-Nothing Private Keys</td><td class="ok">Native L1 Spending Allowances + Timelocked SLH-DSA Clawback</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="everyday">
+    <h2>Programmable Layer-1 Allowances &amp; Cold Vaults</h2>
+    <p class="sub">
+      Consensus-enforced custody primitives built directly into the base protocol without smart-contract attack surface.
+    </p>
+    <div class="grid-3">
+      <div class="card">
+        <span class="tag tag-green">SpendingCapability</span>
+        <h3>Capped Delegated Allowances</h3>
+        <p>Keep primary reserves in cold storage and grant hot devices, teams, or automated agents per-transaction and fixed per-epoch limits with optional recipient allowlists and instant deletion-based revocation.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-gold">Opt-In Timelocked Escrows</span>
+        <h3>Zero-Balance SLH-DSA Clawback</h3>
+        <p>Opt-in timelocked escrows (<code>StartUnvault</code>) hold funds through a configurable block-delay window. While escrowed, an offline <code>SLH-DSA-128s</code> recovery key can claw funds back—even at 0 KRSS balance.</p>
+      </div>
+      <div class="card">
+        <span class="tag">Deterministic Wallets</span>
+        <h3>256-Bit Seed &amp; <code>krss:</code> URIs</h3>
+        <p>Deterministic 256-bit master seed derivation, exact 8-decimal integer accounting, owner-only <code>0600</code> encrypted keystores, and standard <code>krss:krss1_...?amount=5.00</code> payment URIs.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="deep-dives">
+    <h2>Technical Architecture</h2>
+    <p class="sub">Inspect the consensus invariants, wire protocol, and storage model below or read the full <a href="../docs/WHITEPAPER.md">Technical White Paper</a>.</p>
+
+    <details>
+      <summary>1. Consensus, KorsisHash-v1 PoW, Segregated Witness Root &amp; 7-Day BTC Anchor</summary>
+      <div class="deep">
+        <ul>
+          <li><strong>KorsisHash-v1:</strong> Deterministic 16-byte salt (<code>prev_hash[0..8] || LE64(height)</code>) fed into <code>Argon2id</code> (v0x13, 16 MiB mainnet / 256 KiB devnet) followed by <code>SHA3-256(kdf_out || LE64(nonce))</code>.</li>
+          <li><strong>ASERT-2D Difficulty Adjustment:</strong> Pure-integer exponential retargeting (<code>retarget_asert</code>, 4-hour mainnet halflife) anchored to Block #1 eliminates sawtooth timestamp attacks and Poisson bias, with strict <code>MTP_11 &lt; timestamp &lt;= now + 600s</code> bounds.</li>
+          <li><strong>Binary Merkle Roots &amp; Pubkey Caching:</strong> <code>tx_root</code> and <code>witness_root</code> use domain-separated binary Merkle trees (committing optional public keys and signatures), while <code>pubkey_registry</code> cuts repeat ML-DSA-65 tx size by ~37%.</li>
+          <li><strong>Streaming State Root &amp; Fair Genesis:</strong> <code>KORSIS-STATE-ROOT-V3</code> streams accounts, capabilities, cached pubkeys, pending unvaults, and <code>total_minted</code> directly into SHA3-256. Block #1's <code>prev_hash</code> locks to a future Bitcoin block via <code>--genesis-anchor</code>.</li>
+        </ul>
+      </div>
+    </details>
+
+    <details>
+      <summary>2. ML-DSA-65 + ML-KEM-768 Encrypted P2P Protocol</summary>
+      <div class="deep">
+        <ul>
+          <li><strong>Domain-Separated Peer Identity Auth:</strong> Responder and initiator sign length-prefixed transcripts binding protocol version, <code>chain_id</code>, both static ML-DSA-65 keys (<code>server_pk_bytes</code>, <code>client_pk_bytes</code>), ML-KEM-768 encapsulation key, and ciphertext under separate P2P signing contexts (self-asserted peer identities; active MITM prevention requires peer-ID pinning).</li>
+          <li><strong>Forward-Secret AEAD:</strong> Ephemeral ML-KEM-768 shared secrets derive directional 256-bit AES-256-GCM keys (zeroized on drop) with monotonic 64-bit sequence nonces.</li>
+          <li><strong>DoS Isolation &amp; Fuzzing:</strong> 5s connect / 10s I/O timeouts, 64-connection semaphore, bounded <code>bincode</code> deserialization, off-thread <code>spawn_blocking</code> Argon2id PoW verification, and standalone <code>cargo-fuzz</code> harnesses in <code>fuzz/</code>.</li>
+        </ul>
+      </div>
+    </details>
+
+    <details>
+      <summary>3. Native SpendingCapability Vaults, Timelocked Unvaults &amp; ACID Storage</summary>
+      <div class="deep">
+        <ul>
+          <li><strong>Layer-1 Guardrails:</strong> <code>CreateCapability</code>, <code>DelegateSpend</code>, and <code>RevokeCapability</code> enforce per-tx caps, fixed per-epoch budgets, block-height expiry, and up to 64 whitelisted recipients without smart-contract complexity.</li>
+          <li><strong>Opt-In Timelocked Escrow &amp; Clawback:</strong> <code>StartUnvault</code>, <code>FinalizeUnvault</code>, and <code>ClawbackUnvault</code> let a zero-balance offline <code>SLH-DSA-128s</code> key cancel an active timelocked escrow by paying a capped relay fee from escrow.</li>
+          <li><strong>ACID Storage:</strong> Embedded copy-on-write B-tree database (<code>redb</code>) commits replacement blocks, orphan pruning, and canonical state in one atomic transaction.</li>
+        </ul>
+      </div>
+    </details>
+  </section>
+
+  <section id="explorer">
+    <h2>On-Chain Vault, Supply &amp; Genesis Proof Inspector</h2>
+    <p class="sub">Connect to any Korsis node to audit zero-premine issuance, live KRSS locked in timelocked vaults, active spending allowances, cached PQ pubkeys, and cryptographic Bitcoin genesis-anchor proof.</p>
+
+    <div class="controls">
+      <input id="rpc" placeholder="Node RPC URL"/>
+      <button class="btn btn-primary" onclick="poll()">Connect &amp; Refresh</button>
+    </div>
+    <p style="color:var(--muted);font-size:.82rem;margin:-.6rem 0 1.2rem;">Devnet nodes enable browser CORS automatically; for mainnet nodes queried from a hosted page, start <code>korsis-node</code> with <code>--cors-origin</code> matching this site's origin.</p>
+
+    <div class="stats-grid">
+      <div class="stat"><label>Block Height</label><div class="val" id="h">Offline</div></div>
+      <div class="stat"><label>Total Mined Supply</label><div class="val" id="s">-- KRSS</div></div>
+      <div class="stat"><label>Locked in Timelocked Vaults</label><div class="val val-gold" id="vaulted">-- KRSS</div></div>
+      <div class="stat"><label>Effective Circulating Float</label><div class="val val-green" id="float">-- KRSS</div></div>
+      <div class="stat"><label>Active L1 Vault Allowances</label><div class="val" id="caps">--</div></div>
+      <div class="stat"><label>Cached PQ Pubkeys (-37% Tx)</label><div class="val" id="pks">--</div></div>
+      <div class="stat"><label>Local Hashrate</label><div class="val" id="hr">-- H/s</div></div>
+      <div class="stat"><label>Known Peers</label><div class="val" id="p">--</div></div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;font-size:.82rem;color:var(--muted)">
+      <span>21,000,000 KRSS Hard Cap Progress</span>
+      <span id="pct">0.0000%</span>
+    </div>
+    <div class="bar-wrap"><div class="bar-fill" id="bar"></div></div>
+
+    <div class="proof-box">
+      <span class="tag tag-green">Node-Reported Supply &amp; Anchor Check</span>
+      <h3>Check Node-Reported Genesis Anchor &amp; Supply Conservation</h3>
+      <p style="color:var(--muted);font-size:.9rem;margin-top:.25rem">
+        Paste the announced Bitcoin block hash to verify in-browser that Block #1's <code>prev_hash</code> matches it byte-for-byte and that genesis premine equals <code>0 KRSS</code>.
+      </p>
+      <div class="controls">
+        <input id="btcAnchorInput" placeholder="Optional: paste 64-char announced Bitcoin block hash to verify match"/>
+        <button class="btn btn-primary" onclick="verifyGenesisProof()">Verify Genesis Proof</button>
+      </div>
+      <div id="proofStatus" class="proof-status" style="color:var(--muted)">Click "Verify Genesis Proof" to query <code>/api/v1/genesis-proof</code>.</div>
+    </div>
+
+    <div class="controls" style="margin-top:1.3rem">
+      <input id="addr" placeholder="krss1_... address"/>
+      <input id="amt" placeholder="Optional amount (e.g. 2.5)" style="max-width:220px"/>
+      <button class="btn btn-ghost" onclick="inspectAddress()">Inspect Balance &amp; Vaults</button>
+      <button class="btn btn-ghost" onclick="makePayUri()">Create Payment Link</button>
+    </div>
+    <pre id="out">Start korsis-node locally and click "Connect &amp; Refresh"...</pre>
+  </section>
+
+  <section id="mine">
+    <h2>Build &amp; Run a Node</h2>
+    <p class="sub">Zero premine: every KRSS enters circulation through open Proof-of-Work.</p>
+    <pre># 1. Verify formatting, Clippy, tests &amp; build release binaries
+bash scripts/finalize_and_verify.sh
+
+# 2. Create an ML-DSA-65 wallet (plus optional SLH-DSA-128s cold recovery key)
+./target/release/korsis-wallet keygen --out miner.keystore.json --show-seed
+./target/release/korsis-wallet keygen --algorithm slh-dsa-128s --out cold_recovery.json
+
+# 3. Start mining on local devnet OR launch mainnet from a published launch config
+MINER=$(./target/release/korsis-wallet address --keystore miner.keystore.json --verify --raw)
+./target/release/korsis-node --devnet --mine --miner-address "$MINER" --threads 4
+# Mainnet two-stage anchor workflow (observe candidate -> publish/freeze -> launch):
+# bash scripts/btc_genesis_launch.sh --observe &lt;TARGET_BTC_BLOCK&gt; --out candidate-launch.toml
+# bash scripts/btc_genesis_launch.sh --launch --config mainnet-launch.toml --miner-address "$MINER"
+
+# 4. Grant a daily spending allowance (defaults to --network mainnet; pass --devnet for local testing)
+./target/release/korsis-wallet --network mainnet grant-allowance \
+  --keystore miner.keystore.json --delegate krss1_... \
+  --max-per-tx-krss 5 --max-per-epoch-krss 20 --epoch-blocks 1440 --expiry-height 500000</pre>
+  </section>
+</div>
+
+<footer>
+  <strong>Korsis (KRSS) v1.0.1</strong> — Apache-2.0 Open Source • Zero-Premine Post-Quantum L1 • Verify checksums via <code>sha256sum -c SHA256SUMS.txt</code> (macOS: <code>shasum -a 256 -c SHA256SUMS.txt</code>)
+</footer>
+
+<script>
+const rpcInput = document.getElementById('rpc');
+const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+rpcInput.value = 'http://' + (isLocal ? window.location.hostname : 'localhost') + ':8545';
+
+function baseUrl() {
+  return rpcInput.value.trim().replace(/\/$/, '');
+}
+
+async function fetchJson(url) {
+  let r;
+  try {
+    r = await fetch(url);
+  } catch (e) {
+    const err = new Error('Network error: ' + (e && e.message ? e.message : 'unreachable'));
+    err.kind = 'network';
+    throw err;
+  }
+  const data = await r.json().catch(() => null);
+  if (!r.ok) {
+    const err = new Error((data && data.error) || ('HTTP ' + r.status));
+    err.kind = 'http';
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+
+function evaluateGenesisProofResponse(proof, expectedRaw) {
+  const expectedTrimmed = String(expectedRaw || '').trim().toLowerCase();
+  if (expectedTrimmed !== '' && !/^(?:0x)?[0-9a-f]{64}$/.test(expectedTrimmed)) {
+    return {
+      state: 'invalid_expected',
+      color: '#F87171',
+      text: 'INVALID INPUT: Expected Bitcoin block hash must be exactly 64 hex characters.'
+    };
+  }
+  const expected = expectedTrimmed.replace(/^0x/, '');
+  if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
+    return {
+      state: 'invalid_response',
+      color: '#F87171',
+      text: 'INVALID RESPONSE: Node returned malformed JSON payload.'
+    };
+  }
+  const heightValid = Number.isInteger(proof.current_height) && proof.current_height >= 0;
+  if (!heightValid) {
+    return {
+      state: 'invalid_response',
+      color: '#F87171',
+      text: 'INVALID RESPONSE: Node returned malformed current_height.'
+    };
+  }
+  const block1IsNull = proof.block_1 === null;
+  const block1IsObj = typeof proof.block_1 === 'object' && proof.block_1 !== null && !Array.isArray(proof.block_1);
+  if (!block1IsNull && !block1IsObj) {
+    return {
+      state: 'invalid_response',
+      color: '#F87171',
+      text: 'INVALID RESPONSE: Node returned malformed block_1 field (expected object or null).'
+    };
+  }
+  if (block1IsObj && proof.current_height === 0) {
+    return {
+      state: 'inconsistent',
+      color: '#F87171',
+      text: 'INCONSISTENT STATE: Block #1 is present while current_height is 0.'
+    };
+  }
+  if (block1IsNull && proof.current_height !== 0) {
+    return {
+      state: 'inconsistent',
+      color: '#F87171',
+      text: 'INCONSISTENT STATE: Block #1 is missing at height ' + proof.current_height + '.'
+    };
+  }
+  const rawAnchor = block1IsObj
+    ? proof.block_1.prev_hash_anchor
+    : proof.genesis_anchor_configured;
+  const anchor = typeof rawAnchor === 'string' ? rawAnchor.trim().toLowerCase() : '';
+  // Independently validate returned anchor format as exactly 64 hex chars.
+  if (!/^[0-9a-f]{64}$/.test(anchor)) {
+    return {
+      state: 'malformed_anchor',
+      color: '#F87171',
+      text: 'MALFORMED ANCHOR: Node returned an invalid or missing 64-hex genesis anchor.'
+    };
+  }
+  const premineOk = proof.zero_premine_verified === true && proof.supply_conserved === true;
+  if (!premineOk) {
+    return {
+      state: 'failed_supply',
+      color: '#F87171',
+      text: 'FAILED: Zero-premine or supply conservation invariant check failed.'
+    };
+  }
+  if (expected && anchor !== expected) {
+    return {
+      state: 'mismatch',
+      color: '#F87171',
+      text: proof.block_1
+        ? ('MISMATCH: Expected ' + expected + ' but node Block #1 prev_hash is ' + anchor)
+        : ('MISMATCH: Expected ' + expected + ' but pre-genesis node is configured with anchor ' + anchor)
+    };
+  }
+  if (!proof.block_1) {
+    return {
+      state: 'pre_genesis',
+      color: '#F59E0B',
+      text: 'PRE-GENESIS: Block #1 has not been mined yet (configured anchor = ' + anchor + ').'
+    };
+  }
+  return {
+    state: 'verified',
+    color: '#34D399',
+    text: expected
+      ? ('NODE CHECK PASSED: Supply conservation & zero-premine passed, and Block #1 anchor matches (' + anchor + ').')
+      : ('NODE CHECK PASSED: Supply conservation & zero-premine passed (Block #1 anchor = ' + anchor + ').')
+  };
+}
+
+async function poll() {
+  const b = baseUrl();
+  try {
+    const [m, h, sink] = await Promise.all([
+      fetchJson(b + '/api/v1/mining-info'),
+      fetchJson(b + '/api/v1/health'),
+      fetchJson(b + '/api/v1/supply-sink')
+    ]);
+    document.getElementById('h').textContent = '#' + m.block_height;
+    document.getElementById('s').textContent = Number(m.total_mined_krss).toLocaleString() + ' KRSS';
+    document.getElementById('vaulted').textContent = Number(sink.vaulted_escrow_krss).toLocaleString() + ' KRSS (' + Number(sink.vaulted_pct).toFixed(2) + '%)';
+    document.getElementById('float').textContent = Number(sink.effective_circulating_krss).toLocaleString() + ' KRSS';
+    document.getElementById('caps').textContent = sink.active_capabilities_count;
+    document.getElementById('pks').textContent = sink.cached_pubkeys_count;
+    document.getElementById('hr').textContent = Number(m.avg_local_hashrate_hs).toFixed(1) + ' H/s';
+    document.getElementById('p').textContent = m.connected_peers;
+    const pct = Math.min(100, (Number(m.total_mined_krss) / Number(m.max_supply_krss || 21000000)) * 100);
+    document.getElementById('pct').textContent = pct.toFixed(4) + '%';
+    document.getElementById('bar').style.width = Math.max(pct, 0.4) + '%';
+    document.getElementById('out').textContent = JSON.stringify({ health: h, mining: m, supply_sink: sink }, null, 2);
+  } catch (e) {
+    const safariHint = (window.location.protocol === 'https:' && /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(b))
+      ? ' Note: Safari blocks HTTPS-to-HTTP localhost requests (mixed content); use Chromium/Firefox or query via curl.'
+      : '';
+    document.getElementById('out').textContent = 'Node unreachable at ' + b + '. Start korsis-node locally with --devnet (or --cors-origin) and try again.' + safariHint;
+  }
+}
+
+async function verifyGenesisProof() {
+  const b = baseUrl();
+  const expectedRaw = document.getElementById('btcAnchorInput').value;
+  const statusEl = document.getElementById('proofStatus');
+  const preCheck = evaluateGenesisProofResponse({ current_height: 0, zero_premine_verified: true, supply_conserved: true, genesis_anchor_configured: '0'.repeat(64), block_1: null }, expectedRaw);
+  if (preCheck.state === 'invalid_expected') {
+    statusEl.style.color = preCheck.color;
+    statusEl.textContent = preCheck.text;
+    return;
+  }
+  try {
+    const proof = await fetchJson(b + '/api/v1/genesis-proof');
+    const verdict = evaluateGenesisProofResponse(proof, expectedRaw);
+    statusEl.style.color = verdict.color;
+    statusEl.textContent = verdict.text;
+    document.getElementById('out').textContent = JSON.stringify(proof, null, 2);
+  } catch (e) {
+    statusEl.style.color = '#F87171';
+    if (e && e.kind === 'http' && e.status === 503) {
+      statusEl.textContent = 'SERVICE BUSY (HTTP 503): ' + e.message;
+    } else if (e && e.kind === 'http' && e.status >= 500) {
+      statusEl.textContent = 'BACKEND STORAGE ERROR (HTTP ' + e.status + '): ' + e.message;
+    } else if (e && e.kind === 'http') {
+      statusEl.textContent = 'HTTP ERROR (' + e.status + '): ' + e.message;
+    } else {
+      statusEl.textContent = 'NETWORK ERROR: Could not reach /api/v1/genesis-proof at ' + b + '.';
+    }
+  }
+}
+
+async function inspectAddress() {
+  const b = baseUrl();
+  const a = document.getElementById('addr').value.trim();
+  if (!a) { document.getElementById('out').textContent = 'Enter a krss1_... address first.'; return; }
+  try {
+    const [bal, caps] = await Promise.all([
+      fetchJson(b + '/api/v1/balance/' + encodeURIComponent(a)),
+      fetchJson(b + '/api/v1/capabilities/' + encodeURIComponent(a))
+    ]);
+    document.getElementById('out').textContent = JSON.stringify({ balance: bal, vault_allowances: caps.capabilities }, null, 2);
+  } catch (e) {
+    document.getElementById('out').textContent = 'Failed to query node at ' + b + ': ' + e.message;
+  }
+}
+
+function makePayUri() {
+  const a = document.getElementById('addr').value.trim();
+  const amt = document.getElementById('amt').value.trim();
+  if (!/^krss1_[0-9a-f]{64}$/.test(a)) {
+    document.getElementById('out').textContent = 'Please enter a valid 70-character lowercase hex krss1_... address.';
+    return;
+  }
+  if (amt && (!/^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/.test(amt) || !/[1-9]/.test(amt))) {
+    document.getElementById('out').textContent = 'Please enter a positive non-zero decimal KRSS amount (up to 8 decimals).';
+    return;
+  }
+  const params = new URLSearchParams();
+  if (amt) params.set('amount', amt);
+  const qs = params.toString();
+  const uri = qs ? ('krss:' + a + '?' + qs) : ('krss:' + a);
+  document.getElementById('out').textContent = 'Payment URI:\n' + uri + '\n\nSend via CLI:\nkorsis-wallet --network mainnet send --keystore wallet.json --to "' + a + '" --amount-krss ' + (amt || '1.0');
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+[package]
+name = "korsis-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+korsis-cryptography = { path = "../cryptography" }
+korsis-protocol = { path = "../protocol" }
+serde.workspace = true
+bincode.workspace = true
+redb.workspace = true
+thiserror.workspace = true

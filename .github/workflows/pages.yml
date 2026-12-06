@@ -1,0 +1,104 @@
+name: Deploy Korsis Website to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "website/**"
+      - "docs/WHITEPAPER.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Prepare site bundle & render whitepaper HTML
+        run: |
+          mkdir -p _site/docs
+          cp -r website/* _site/
+          python3 - << 'PY'
+          import html, pathlib, re
+
+          src = pathlib.Path("docs/WHITEPAPER.md").read_text(encoding="utf-8")
+          out, in_code, in_ul = [], False, False
+          for line in src.splitlines():
+              if line.startswith("```"):
+                  if in_ul:
+                      out.append("</ul>")
+                      in_ul = False
+                  out.append("</code></pre>" if in_code else "<pre><code>")
+                  in_code = not in_code
+                  continue
+              if in_code:
+                  out.append(html.escape(line))
+                  continue
+              m = re.match(r"^(#{1,6})\s+(.*)$", line)
+              if m:
+                  if in_ul:
+                      out.append("</ul>")
+                      in_ul = False
+                  lvl = len(m.group(1))
+                  out.append(f"<h{lvl}>{html.escape(m.group(2))}</h{lvl}>")
+              elif re.match(r"^[-*]\s+", line):
+                  if not in_ul:
+                      out.append("<ul>")
+                      in_ul = True
+                  esc = html.escape(line[2:])
+                  esc = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc)
+                  esc = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", esc)
+                  out.append(f"<li>{esc}</li>")
+              elif not line.strip():
+                  if in_ul:
+                      out.append("</ul>")
+                      in_ul = False
+              else:
+                  if in_ul:
+                      out.append("</ul>")
+                      in_ul = False
+                  esc = html.escape(line)
+                  esc = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc)
+                  esc = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", esc)
+                  out.append(f"<p>{esc}</p>")
+          if in_ul:
+              out.append("</ul>")
+          if in_code:
+              out.append("</code></pre>")
+          body = "\n".join(out)
+          doc = f"""<!doctype html>
+          <html lang="en"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Korsis (KRSS) White Paper</title>
+          <style>
+          body{{margin:0;background:#0b0e14;color:#e6edf3;font:16px/1.65 system-ui,-apple-system,sans-serif}}
+          main{{max-width:860px;margin:0 auto;padding:2.5rem 1.25rem}}
+          a{{color:#58a6ff}} pre,code{{font-family:ui-monospace,SFMono-Regular,monospace}}
+          pre{{background:#161b22;padding:1rem;border-radius:8px;overflow-x:auto}}
+          h1,h2,h3{{color:#f0f6fc}}
+          </style></head><body><main><p><a href="../">&larr; Back to Korsis</a></p>{body}</main></body></html>"""
+          pathlib.Path("_site/docs/whitepaper.html").write_text(doc, encoding="utf-8")
+          PY
+          sed -i 's|\.\./docs/WHITEPAPER.md|./docs/whitepaper.html|g' _site/index.html
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
