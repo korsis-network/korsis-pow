@@ -1,0 +1,29 @@
+[Unit]
+Description=Korsis (KRSS) Public PoW Seed Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=korsis
+Group=korsis
+# MANDATORY for first-time mainnet initialization (fresh /var/lib/korsis):
+#   Configure /etc/korsis/seed.env with the authoritative launch config or Bitcoin genesis anchor:
+#     echo 'KORSIS_EXTRA_ARGS="--launch-config /etc/korsis/mainnet-launch.toml"' > /etc/korsis/seed.env
+#   (or: echo 'KORSIS_EXTRA_ARGS="--genesis-anchor <64-hex-btc-block-hash>"' > /etc/korsis/seed.env)
+# Already-initialized mainnet databases restart safely using their persisted genesis anchor.
+EnvironmentFile=-/etc/korsis/seed.env
+ExecStart=/usr/local/bin/korsis-node --network mainnet --data-dir /var/lib/korsis --rpc-addr 127.0.0.1:8545 --p2p-addr 0.0.0.0:30333 $KORSIS_EXTRA_ARGS
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/korsis
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target

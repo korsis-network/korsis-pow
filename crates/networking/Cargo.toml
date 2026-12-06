@@ -1,0 +1,18 @@
+[package]
+name = "korsis-networking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+korsis-cryptography = { path = "../cryptography" }
+korsis-protocol = { path = "../protocol" }
+korsis-storage = { path = "../storage" }
+tokio.workspace = true
+serde.workspace = true
+bincode.workspace = true
+fips203.workspace = true
+aes-gcm.workspace = true
+sha3.workspace = true
+zeroize.workspace = true
+tracing.workspace = true

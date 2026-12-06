@@ -1,0 +1,12 @@
+.git
+.github
+target
+fuzz/target
+crates/wasm-wallet/target
+crates/wasm-wallet/pkg
+website
+docs
+scripts
+*.zip
+.DS_Store
+SHA256SUMS.txt

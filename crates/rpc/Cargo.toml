@@ -1,0 +1,16 @@
+[package]
+name = "korsis-rpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+korsis-cryptography = { path = "../cryptography" }
+korsis-protocol = { path = "../protocol" }
+korsis-storage = { path = "../storage" }
+korsis-networking = { path = "../networking" }
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
