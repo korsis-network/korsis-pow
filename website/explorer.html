@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Korsis (KRSS) — Public Block Explorer</title>
+<meta name="description" content="Live block, supply, vault, and address explorer for Korsis (KRSS), a zero-premine post-quantum Proof-of-Work Layer-1 blockchain."/>
+<style>
+:root{
+  --bg:#05070B;
+  --bg-elev:#0B101A;
+  --surface:#101726;
+  --surface-2:#151F33;
+  --border:rgba(148,163,184,.14);
+  --border-strong:rgba(148,163,184,.26);
+  --text:#F8FAFC;
+  --text-2:#CBD5E1;
+  --muted:#8B9AB5;
+  --gold:#F59E0B;
+  --gold-bright:#FCD34D;
+  --gold-soft:rgba(245,158,11,.12);
+  --cyan:#38BDF8;
+  --cyan-soft:rgba(56,189,248,.11);
+  --green:#10B981;
+  --green-soft:rgba(16,185,129,.12);
+  --red:#F87171;
+  --red-soft:rgba(248,113,113,.12);
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Monaco,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",sans-serif;
+  --radius:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;background:var(--bg)}
+body{
+  font-family:var(--sans);
+  color:var(--text);
+  background:
+    radial-gradient(ellipse 80% 45% at 50% -10%,rgba(56,189,248,.11),transparent 65%),
+    radial-gradient(ellipse 55% 35% at 85% 5%,rgba(245,158,11,.08),transparent 60%),
+    linear-gradient(rgba(148,163,184,.035) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(148,163,184,.035) 1px,transparent 1px),
+    var(--bg);
+  background-size:100% 100%,100% 100%,48px 48px,48px 48px,100% 100%;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+  min-height:100vh;
+}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline}
+
+header{
+  position:sticky;top:0;z-index:40;
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  background:rgba(5,7,11,.86);
+  border-bottom:1px solid var(--border);
+}
+.nav-inner{
+  max-width:1200px;margin:0 auto;padding:.85rem 5%;
+  display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;
+}
+.brand{
+  display:flex;align-items:center;gap:.65rem;
+  font-weight:800;letter-spacing:.04em;font-size:1rem;color:var(--text);
+}
+.brand:hover{text-decoration:none}
+.brand-badge{
+  font-family:var(--mono);font-size:.7rem;font-weight:700;
+  padding:.18rem .5rem;border-radius:6px;letter-spacing:.06em;
+  background:var(--cyan-soft);border:1px solid rgba(56,189,248,.3);color:var(--cyan);
+}
+nav{display:flex;align-items:center;gap:1.25rem;flex-wrap:wrap;font-size:.88rem}
+nav a{color:var(--muted);font-weight:500;transition:color .15s ease}
+nav a:hover{color:var(--text);text-decoration:none}
+.conn-pill{
+  display:inline-flex;align-items:center;gap:.45rem;
+  font-family:var(--mono);font-size:.74rem;font-weight:700;
+  padding:.28rem .65rem;border-radius:999px;
+  background:var(--surface);border:1px solid var(--border-strong);color:var(--muted);
+}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.live{background:var(--green);box-shadow:0 0 8px rgba(16,185,129,.75)}
+.dot.preview{background:var(--gold);box-shadow:0 0 8px rgba(245,158,11,.65)}
+.dot.err{background:var(--red)}
+
+.wrap{max-width:1200px;margin:0 auto;padding:1.8rem 5% 4rem}
+
+.banner{
+  display:none;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;
+  padding:.85rem 1.15rem;border-radius:12px;margin-bottom:1.35rem;
+  background:var(--gold-soft);border:1px solid rgba(245,158,11,.36);
+  color:var(--gold-bright);font-size:.88rem;
+}
+.banner.show{display:flex}
+.banner strong{color:#FEF3C7}
+
+.top-bar{
+  display:grid;grid-template-columns:1.5fr 1fr;gap:1rem;margin-bottom:1.35rem;
+}
+@media(max-width:860px){.top-bar{grid-template-columns:1fr}}
+
+.panel{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:1.15rem 1.25rem;
+}
+.panel-label{
+  font-family:var(--mono);font-size:.7rem;font-weight:700;
+  text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+  margin-bottom:.55rem;display:flex;align-items:center;justify-content:space-between;gap:.5rem;
+}
+.input-row{display:flex;gap:.55rem;flex-wrap:wrap}
+input{
+  flex:1;min-width:180px;padding:.68rem .9rem;
+  background:#04060A;color:var(--text);
+  border:1px solid var(--border-strong);border-radius:9px;
+  font-family:var(--mono);font-size:.84rem;
+}
+input:focus{outline:none;border-color:var(--cyan)}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:.4rem;
+  padding:.66rem 1.05rem;border-radius:9px;font-weight:700;font-size:.84rem;
+  border:1px solid transparent;cursor:pointer;white-space:nowrap;
+  transition:background .15s ease,border-color .15s ease,transform .1s ease;
+}
+.btn:hover{transform:translateY(-1px)}
+.btn-primary{background:linear-gradient(135deg,var(--gold),#D97706);color:#090D16}
+.btn-primary:hover{background:linear-gradient(135deg,var(--gold-bright),var(--gold))}
+.btn-ghost{background:var(--bg-elev);color:var(--text-2);border-color:var(--border-strong)}
+.btn-ghost:hover{background:var(--surface-2);color:var(--text);border-color:rgba(56,189,248,.45)}
+.btn-sm{padding:.38rem .7rem;font-size:.76rem;border-radius:7px}
+
+.metrics{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+  gap:.85rem;margin-bottom:1.35rem;
+}
+.metric{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:12px;padding:1rem 1.1rem;
+}
+.metric label{
+  display:block;font-family:var(--mono);font-size:.7rem;font-weight:700;
+  color:var(--muted);text-transform:uppercase;letter-spacing:.06em;
+}
+.metric .val{
+  font-family:var(--mono);font-size:1.35rem;font-weight:800;
+  margin-top:.28rem;color:var(--text);
+}
+.metric .subval{font-family:var(--mono);font-size:.74rem;color:var(--muted);margin-top:.2rem}
+.val-cyan{color:var(--cyan)!important}
+.val-gold{color:var(--gold-bright)!important}
+.val-green{color:var(--green)!important}
+
+.progress-row{
+  background:var(--bg-elev);border:1px solid var(--border);
+  border-radius:12px;padding:.95rem 1.15rem;margin-bottom:1.35rem;
+}
+.progress-head{
+  display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap;
+  font-family:var(--mono);font-size:.76rem;color:var(--muted);margin-bottom:.5rem;
+}
+.bar-wrap{height:9px;background:#030509;border:1px solid var(--border);border-radius:999px;overflow:hidden}
+.bar-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--gold),var(--cyan));transition:width .4s ease}
+
+.genesis-strip{
+  display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;
+  background:linear-gradient(180deg,rgba(16,23,38,.92),rgba(11,16,26,.96));
+  border:1px solid rgba(16,185,129,.3);border-radius:12px;
+  padding:.95rem 1.2rem;margin-bottom:1.5rem;
+}
+.genesis-strip.pre{border-color:rgba(245,158,11,.35)}
+.genesis-left{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+.tag{
+  display:inline-block;font-family:var(--mono);font-size:.71rem;font-weight:700;
+  padding:.22rem .55rem;border-radius:6px;
+}
+.tag-green{background:var(--green-soft);color:var(--green);border:1px solid rgba(16,185,129,.3)}
+.tag-gold{background:var(--gold-soft);color:var(--gold-bright);border:1px solid rgba(245,158,11,.35)}
+.tag-cyan{background:var(--cyan-soft);color:var(--cyan);border:1px solid rgba(56,189,248,.3)}
+.tag-red{background:var(--red-soft);color:var(--red);border:1px solid rgba(248,113,113,.3)}
+.mono-hash{font-family:var(--mono);font-size:.8rem;color:var(--text-2);word-break:break-all}
+
+.section-head{
+  display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;
+  margin-bottom:.8rem;
+}
+.section-head h2{font-size:1.15rem;font-weight:800;letter-spacing:-.015em}
+.section-meta{font-family:var(--mono);font-size:.76rem;color:var(--muted)}
+
+.table-wrap{
+  overflow-x:auto;background:var(--bg-elev);
+  border:1px solid var(--border);border-radius:var(--radius);
+  margin-bottom:1.5rem;
+}
+table{width:100%;border-collapse:collapse;font-size:.86rem;min-width:680px}
+th,td{padding:.78rem 1rem;border-bottom:1px solid var(--border);text-align:left}
+tr:last-child td{border-bottom:none}
+th{
+  font-family:var(--mono);font-size:.71rem;font-weight:700;
+  text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
+  background:rgba(16,23,38,.78);
+}
+tbody tr.clickable{cursor:pointer;transition:background .12s ease}
+tbody tr.clickable:hover{background:rgba(56,189,248,.07)}
+tbody tr.selected{background:rgba(245,158,11,.09)}
+.mono{font-family:var(--mono)}
+.link-like{color:var(--cyan);cursor:pointer;font-family:var(--mono)}
+.link-like:hover{text-decoration:underline}
+
+.detail-card{
+  background:var(--surface);border:1px solid var(--border-strong);
+  border-radius:var(--radius);padding:1.3rem 1.4rem;margin-bottom:1.5rem;
+  display:none;
+}
+.detail-card.show{display:block}
+.detail-grid{
+  display:grid;grid-template-columns:190px 1fr;gap:.55rem 1rem;
+  font-size:.86rem;margin-top:.9rem;
+}
+@media(max-width:640px){.detail-grid{grid-template-columns:1fr}}
+.detail-k{
+  font-family:var(--mono);font-size:.75rem;color:var(--muted);
+  text-transform:uppercase;letter-spacing:.04em;padding-top:.12rem;
+}
+.detail-v{font-family:var(--mono);font-size:.82rem;color:var(--text-2);word-break:break-all}
+
+.empty-state{
+  text-align:center;padding:2.2rem 1rem;color:var(--muted);font-size:.9rem;
+}
+footer{
+  border-top:1px solid var(--border);padding:1.8rem 5%;
+  color:var(--muted);font-size:.82rem;
+}
+.foot-inner{
+  max-width:1200px;margin:0 auto;
+  display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="nav-inner">
+    <a class="brand" href="./index.html">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <polygon points="12,1.5 21.5,7 21.5,17 12,22.5 2.5,17 2.5,7" stroke="#F59E0B" stroke-width="1.8" fill="rgba(245,158,11,0.1)"/>
+        <polygon points="12,6 17.5,9.2 17.5,14.8 12,18 6.5,14.8 6.5,9.2" stroke="#38BDF8" stroke-width="1.4" fill="rgba(56,189,248,0.12)"/>
+        <circle cx="12" cy="12" r="2.2" fill="#FCD34D"/>
+      </svg>
+      <span>KORSIS <span style="color:var(--gold)">KRSS</span></span>
+      <span class="brand-badge">EXPLORER</span>
+    </a>
+    <nav>
+      <a href="./index.html">Home</a>
+      <a href="../docs/WHITEPAPER.md">White Paper</a>
+      <span class="conn-pill" id="connPill"><span class="dot" id="connDot"></span><span id="connText">Connecting...</span></span>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="banner" id="previewBanner">
+    <div>
+      <strong>Sample Preview Mode:</strong> No live Korsis RPC node is currently reachable at the URL below, so sample post-genesis data is shown for layout preview. Start a local node (<code>korsis-node --devnet</code>) or enter a public HTTPS RPC URL and click <strong>Connect</strong> to inspect live data.
+    </div>
+    <button class="btn btn-ghost btn-sm" onclick="connectLive()">Retry Live RPC</button>
+  </div>
+
+  <div class="top-bar">
+    <div class="panel">
+      <div class="panel-label">
+        <span>Search Block Height or Address</span>
+        <span style="color:var(--cyan)">Block # or krss1_...</span>
+      </div>
+      <div class="input-row">
+        <input id="searchInput" placeholder="Enter block height (e.g. 185) or krss1_... address" onkeydown="if(event.key==='Enter')runSearch()"/>
+        <button class="btn btn-primary" onclick="runSearch()">Inspect</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-label">
+        <span>Node RPC Endpoint</span>
+        <label style="display:inline-flex;align-items:center;gap:.35rem;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500">
+          <input type="checkbox" id="autoRefresh" checked style="min-width:auto;flex:none;width:14px;height:14px"/> Auto-refresh (10s)
+        </label>
+      </div>
+      <div class="input-row">
+        <input id="rpcInput" placeholder="Node RPC URL" onkeydown="if(event.key==='Enter')connectLive()"/>
+        <button class="btn btn-ghost" onclick="connectLive()">Connect</button>
+        <button class="btn btn-ghost" onclick="loadSamplePreview()">Preview</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="metrics">
+    <div class="metric">
+      <label>Block Height</label>
+      <div class="val val-cyan" id="mHeight">--</div>
+      <div class="subval" id="mNetwork">Waiting for node</div>
+    </div>
+    <div class="metric">
+      <label>Circulating Supply</label>
+      <div class="val" id="mSupply">-- KRSS</div>
+      <div class="subval" id="mCap">Max 21,000,000 KRSS</div>
+    </div>
+    <div class="metric">
+      <label>Locked in L1 Vaults</label>
+      <div class="val val-gold" id="mVaulted">-- KRSS</div>
+      <div class="subval" id="mUnvaults">0 pending unvaults</div>
+    </div>
+    <div class="metric">
+      <label>Next Block Reward</label>
+      <div class="val val-green" id="mReward">-- KRSS</div>
+      <div class="subval">0% premine &bull; 0% dev tax</div>
+    </div>
+    <div class="metric">
+      <label>Cumulative PoW Work</label>
+      <div class="val" id="mWork">--</div>
+      <div class="subval" id="mHashrate">Local: -- H/s</div>
+    </div>
+    <div class="metric">
+      <label>Peers &amp; Mempool</label>
+      <div class="val" id="mPeers">--</div>
+      <div class="subval" id="mAccounts">-- accounts &bull; -- mempool</div>
+    </div>
+  </div>
+
+  <div class="progress-row">
+    <div class="progress-head">
+      <span>21,000,000 KRSS Hard Cap Emission Progress</span>
+      <span id="mPct">0.000000%</span>
+    </div>
+    <div class="bar-wrap"><div class="bar-fill" id="mBar"></div></div>
+  </div>
+
+  <div class="genesis-strip" id="genesisStrip">
+    <div class="genesis-left">
+      <span class="tag tag-green" id="genesisTag">ZERO PREMINE VERIFIED</span>
+      <div>
+        <div style="font-size:.82rem;color:var(--muted)">Bitcoin Genesis Anchor (<span class="mono" id="genesisChainId">chain_id: --</span>)</div>
+        <div class="mono-hash" id="genesisAnchor">--</div>
+      </div>
+    </div>
+    <div class="mono" style="font-size:.76rem;color:var(--muted)" id="genesisMeta">Supply conserved: --</div>
+  </div>
+
+  <div class="detail-card" id="detailCard">
+    <div class="section-head" style="margin-bottom:0">
+      <h2 id="detailTitle">Inspector</h2>
+      <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap" id="detailActions"></div>
+    </div>
+    <div id="detailBody"></div>
+  </div>
+
+  <div class="section-head">
+    <h2>Latest Blocks</h2>
+    <div class="section-meta" id="blocksMeta">Click any block row to inspect roots, target, and nonce</div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Height</th>
+          <th>PoW Hash</th>
+          <th>Miner</th>
+          <th>Txs</th>
+          <th>Nonce</th>
+          <th>Timestamp (UTC)</th>
+        </tr>
+      </thead>
+      <tbody id="blocksTbody">
+        <tr><td colspan="6" class="empty-state">Loading blocks...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section-head">
+    <h2>Connected Peers</h2>
+    <div class="section-meta" id="peersMeta">Post-quantum ML-KEM-768 + ML-DSA-65 P2P v3</div>
+  </div>
+  <div class="panel" id="peersBox">
+    <div class="mono" style="font-size:.82rem;color:var(--muted)">No peers loaded yet.</div>
+  </div>
+</div>
+
+<footer>
+  <div class="foot-inner">
+    <div><strong style="color:var(--text)">Korsis (KRSS) Public Block Explorer</strong> &bull; Read-Only RPC Interface &bull; v1.0.1</div>
+    <div>Target Genesis Anchor: <span class="mono" style="color:var(--gold-bright)">BTC #979,988</span></div>
+  </div>
+</footer>
+
+<script>
+const rpcInput = document.getElementById('rpcInput');
+const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+rpcInput.value = 'http://' + (isLocal ? window.location.hostname : 'localhost') + ':8545';
+
+let isPreviewMode = false;
+let currentTipHeight = 0;
+let selectedBlockHeight = null;
+let refreshTimer = null;
+
+function esc(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function shortHex(h, head = 12, tail = 8) {
+  const s = String(h || '');
+  if (s.length <= head + tail + 3) return s;
+  return s.slice(0, head) + '...' + s.slice(-tail);
+}
+
+function fmtTime(ts) {
+  if (!ts) return '--';
+  const d = new Date(Number(ts) * 1000);
+  if (isNaN(d.getTime())) return String(ts);
+  return d.toISOString().replace('T', ' ').replace('.000Z', ' UTC');
+}
+
+function fmtKrss(n, decimals = 4) {
+  const num = Number(n);
+  if (!isFinite(num)) return '--';
+  return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: decimals });
+}
+
+function baseUrl() {
+  return rpcInput.value.trim().replace(/\/+$/, '');
+}
+
+async function fetchJson(url) {
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
+    return data;
+  } finally {
+    clearTimeout(id);
+  }
+}
+
+function setConnStatus(mode, text) {
+  const dot = document.getElementById('connDot');
+  dot.className = 'dot ' + mode;
+  document.getElementById('connText').textContent = text;
+  document.getElementById('previewBanner').classList.toggle('show', mode === 'preview');
+}
+
+function copyText(txt, btn) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => {
+      const prev = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = prev; }, 1200);
+    }).catch(() => {});
+  }
+}
+
+function renderDashboard(data) {
+  const { health, mining, supplySink, proof, blocks, peers } = data;
+  currentTipHeight = Number(mining.block_height || 0);
+
+  document.getElementById('mHeight').textContent = '#' + currentTipHeight.toLocaleString();
+  const chainLabel = health.chain_id === 1263665152 ? 'Mainnet (0x4B520000)' :
+                     health.chain_id === 1263665153 ? 'Devnet (0x4B520001)' :
+                     ('Chain ' + health.chain_id);
+  document.getElementById('mNetwork').textContent = chainLabel + ' • v' + (health.version || '1.0.1');
+
+  const mined = Number(mining.total_mined_krss || 0);
+  const maxSup = Number(mining.max_supply_krss || 21000000);
+  document.getElementById('mSupply').textContent = fmtKrss(mined, 2) + ' KRSS';
+  document.getElementById('mCap').textContent = 'Float: ' + fmtKrss(supplySink.effective_circulating_krss || mined, 2) + ' KRSS';
+
+  document.getElementById('mVaulted').textContent = fmtKrss(supplySink.vaulted_escrow_krss || 0, 2) + ' KRSS';
+  document.getElementById('mUnvaults').textContent =
+    (supplySink.pending_unvault_count || 0) + ' pending unvaults • ' + (supplySink.active_capabilities_count || 0) + ' allowances';
+
+  document.getElementById('mReward').textContent = fmtKrss(mining.next_block_reward_krss || 5, 4) + ' KRSS';
+  document.getElementById('mWork').textContent = Number(mining.cumulative_work || 0).toLocaleString();
+  document.getElementById('mHashrate').textContent = 'Local: ' + Number(mining.avg_local_hashrate_hs || 0).toFixed(1) + ' H/s';
+
+  document.getElementById('mPeers').textContent = String(mining.connected_peers || 0);
+  document.getElementById('mAccounts').textContent =
+    (health.total_accounts || 0) + ' accounts • ' + (health.mempool_size || 0) + ' mempool';
+
+  const pct = Math.min(100, (mined / maxSup) * 100);
+  document.getElementById('mPct').textContent = pct.toFixed(6) + '%';
+  document.getElementById('mBar').style.width = Math.max(pct, mined > 0 ? 0.6 : 0) + '%';
+
+  const strip = document.getElementById('genesisStrip');
+  const tag = document.getElementById('genesisTag');
+  const anchor = proof.block_1 ? proof.block_1.prev_hash_anchor : proof.genesis_anchor_configured;
+  document.getElementById('genesisChainId').textContent = 'chain_id: ' + proof.chain_id;
+  document.getElementById('genesisAnchor').textContent = anchor || 'Waiting for Bitcoin Block #979,988';
+  document.getElementById('genesisMeta').textContent =
+    'Supply conserved: ' + (proof.supply_conserved ? 'YES' : 'NO') +
+    ' • Genesis premine: ' + (proof.genesis_premine_quanta || 0) + ' quanta';
+
+  if (!proof.block_1) {
+    strip.classList.add('pre');
+    tag.className = 'tag tag-gold';
+    tag.textContent = 'PRE-GENESIS • WAITING FOR BLOCK #1';
+  } else if (proof.zero_premine_verified && proof.supply_conserved) {
+    strip.classList.remove('pre');
+    tag.className = 'tag tag-green';
+    tag.textContent = 'ZERO PREMINE VERIFIED';
+  } else {
+    strip.classList.remove('pre');
+    tag.className = 'tag tag-red';
+    tag.textContent = 'INVARIANT CHECK FAILED';
+  }
+
+  const tbody = document.getElementById('blocksTbody');
+  if (!blocks || blocks.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No blocks mined yet — waiting for Block #1.</td></tr>';
+  } else {
+    tbody.innerHTML = blocks.map(b => `
+      <tr class="clickable ${selectedBlockHeight === b.height ? 'selected' : ''}" onclick="inspectBlock(${Number(b.height)})">
+        <td class="mono" style="color:var(--cyan);font-weight:700">#${Number(b.height).toLocaleString()}</td>
+        <td class="mono">${esc(shortHex(b.pow_hash, 14, 10))}</td>
+        <td><span class="link-like" onclick="event.stopPropagation();inspectAddress('${esc(b.miner)}')">${esc(shortHex(b.miner, 14, 8))}</span></td>
+        <td class="mono">${Number(b.tx_count || 0)}</td>
+        <td class="mono">${Number(b.nonce || 0).toLocaleString()}</td>
+        <td class="mono" style="color:var(--muted)">${esc(fmtTime(b.timestamp))}</td>
+      </tr>
+    `).join('');
+  }
+
+  const peersBox = document.getElementById('peersBox');
+  const peerList = (peers && Array.isArray(peers.peers)) ? peers.peers : [];
+  if (peerList.length === 0) {
+    peersBox.innerHTML = '<div class="mono" style="font-size:.82rem;color:var(--muted)">No external peers currently connected.</div>';
+  } else {
+    peersBox.innerHTML = '<div style="display:flex;gap:.5rem;flex-wrap:wrap">' +
+      peerList.map(p => `<span class="tag tag-cyan">${esc(p)}</span>`).join('') +
+      '</div>';
+  }
+}
+
+function showDetail(title, actionsHtml, bodyHtml) {
+  const card = document.getElementById('detailCard');
+  document.getElementById('detailTitle').textContent = title;
+  document.getElementById('detailActions').innerHTML = actionsHtml +
+    ' <button class="btn btn-ghost btn-sm" onclick="closeDetail()">Close</button>';
+  document.getElementById('detailBody').innerHTML = bodyHtml;
+  card.classList.add('show');
+  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function closeDetail() {
+  selectedBlockHeight = null;
+  document.getElementById('detailCard').classList.remove('show');
+  document.querySelectorAll('#blocksTbody tr').forEach(tr => tr.classList.remove('selected'));
+}
+
+function renderBlockDetail(b) {
+  selectedBlockHeight = b.height;
+  const navBtns =
+    (b.height > 1 ? `<button class="btn btn-ghost btn-sm" onclick="inspectBlock(${b.height - 1})">&larr; Block #${b.height - 1}</button>` : '') +
+    (b.height < currentTipHeight ? `<button class="btn btn-ghost btn-sm" onclick="inspectBlock(${b.height + 1})">Block #${b.height + 1} &rarr;</button>` : '');
+
+  const html = `
+    <div class="detail-grid">
+      <div class="detail-k">Block Height</div><div class="detail-v" style="color:var(--cyan);font-weight:700">#${Number(b.height).toLocaleString()}</div>
+      <div class="detail-k">Timestamp</div><div class="detail-v">${esc(fmtTime(b.timestamp))} (${esc(b.timestamp)})</div>
+      <div class="detail-k">Miner Address</div><div class="detail-v"><span class="link-like" onclick="inspectAddress('${esc(b.miner)}')">${esc(b.miner)}</span></div>
+      <div class="detail-k">Transactions</div><div class="detail-v">${Number(b.tx_count || 0)}</div>
+      <div class="detail-k">Nonce</div><div class="detail-v">${Number(b.nonce || 0).toLocaleString()}</div>
+      <div class="detail-k">PoW Hash</div><div class="detail-v">${esc(b.pow_hash)}</div>
+      <div class="detail-k">Previous Hash</div><div class="detail-v">${esc(b.prev_hash)}</div>
+      <div class="detail-k">State Root</div><div class="detail-v">${esc(b.state_root)}</div>
+      <div class="detail-k">Tx Root</div><div class="detail-v">${esc(b.tx_root)}</div>
+      <div class="detail-k">Witness Root</div><div class="detail-v">${esc(b.witness_root)}</div>
+      <div class="detail-k">PoW Target</div><div class="detail-v">${esc(b.target)}</div>
+    </div>
+  `;
+  showDetail('Block #' + Number(b.height).toLocaleString(), navBtns, html);
+}
+
+function renderAddressDetail(bal, capsData) {
+  const caps = (capsData && Array.isArray(capsData.capabilities)) ? capsData.capabilities : [];
+  const capsHtml = caps.length === 0
+    ? '<p style="margin-top:1rem;color:var(--muted);font-size:.84rem">No Layer-1 SpendingCapability allowances configured for this address.</p>'
+    : `<div class="table-wrap" style="margin-top:1rem;margin-bottom:0">
+        <table>
+          <thead><tr><th>Delegate</th><th>Max / Tx</th><th>Max / Epoch</th><th>Spent</th><th>Expiry</th><th>Status</th></tr></thead>
+          <tbody>
+            ${caps.map(c => `
+              <tr>
+                <td class="mono">${esc(shortHex(c.delegate, 12, 8))}</td>
+                <td class="mono">${fmtKrss(c.max_per_tx_krss, 4)} KRSS</td>
+                <td class="mono">${fmtKrss(c.max_per_epoch_krss, 4)} KRSS</td>
+                <td class="mono">${fmtKrss(c.spent_this_epoch_krss, 4)} KRSS</td>
+                <td class="mono">#${Number(c.expiry_height).toLocaleString()}</td>
+                <td>${c.revoked ? '<span class="tag tag-red">REVOKED</span>' : '<span class="tag tag-green">ACTIVE</span>'}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>`;
+
+  const html = `
+    <div class="detail-grid">
+      <div class="detail-k">Address</div><div class="detail-v">${esc(bal.address)}</div>
+      <div class="detail-k">Balance</div><div class="detail-v" style="color:var(--green);font-weight:700;font-size:1rem">${fmtKrss(bal.balance_krss, 8)} KRSS</div>
+      <div class="detail-k">Exact Quanta</div><div class="detail-v">${Number(bal.balance_quanta || 0).toLocaleString()} quanta (10^8 = 1 KRSS)</div>
+      <div class="detail-k">Account Nonce</div><div class="detail-v">${Number(bal.nonce || 0)}</div>
+    </div>
+    ${capsHtml}
+  `;
+  const copyBtn = `<button class="btn btn-ghost btn-sm" onclick="copyText('${esc(bal.address)}', this)">Copy Address</button>`;
+  showDetail('Address & L1 Vault Allowances', copyBtn, html);
+}
+
+async function inspectBlock(height) {
+  if (isPreviewMode) {
+    const sample = buildSampleData().blocks.find(b => b.height === Number(height));
+    if (sample) renderBlockDetail(sample);
+    else showDetail('Block #' + height, '', '<p style="margin-top:.8rem;color:var(--muted)">Block #' + height + ' is outside the sample preview range (#176–#185). Connect a live node RPC to query any height.</p>');
+    return;
+  }
+  try {
+    const b = await fetchJson(baseUrl() + '/api/v1/block/' + encodeURIComponent(height));
+    renderBlockDetail(b);
+  } catch (e) {
+    showDetail('Block #' + height, '', '<p style="margin-top:.8rem;color:var(--red)">' + esc(e.message) + '</p>');
+  }
+}
+
+async function inspectAddress(addr) {
+  const clean = String(addr || '').trim();
+  if (isPreviewMode) {
+    const sample = buildSampleData();
+    renderAddressDetail(
+      { address: clean, balance_krss: 464.4999, balance_quanta: 46449990000, nonce: 1 },
+      { master: clean, capabilities: sample.sampleCaps }
+    );
+    return;
+  }
+  try {
+    const [bal, caps] = await Promise.all([
+      fetchJson(baseUrl() + '/api/v1/balance/' + encodeURIComponent(clean)),
+      fetchJson(baseUrl() + '/api/v1/capabilities/' + encodeURIComponent(clean))
+    ]);
+    renderAddressDetail(bal, caps);
+  } catch (e) {
+    showDetail('Address Lookup', '', '<p style="margin-top:.8rem;color:var(--red)">' + esc(e.message) + '</p>');
+  }
+}
+
+function runSearch() {
+  const q = document.getElementById('searchInput').value.trim();
+  if (!q) return;
+  if (/^#?\d+$/.test(q)) {
+    inspectBlock(Number(q.replace(/^#/, '')));
+  } else if (/^krss1_[0-9a-fA-F]{64}$/.test(q)) {
+    inspectAddress(q.toLowerCase());
+  } else {
+    showDetail('Invalid Search Query', '', '<p style="margin-top:.8rem;color:var(--gold-bright)">Enter a numeric block height (e.g. <code>185</code>) or a 70-character <code>krss1_...</code> address.</p>');
+  }
+}
+
+async function connectLive(silent = false) {
+  const b = baseUrl();
+  if (!silent) setConnStatus('', 'Connecting...');
+  try {
+    const [health, mining, supplySink, proof, peers] = await Promise.all([
+      fetchJson(b + '/api/v1/health'),
+      fetchJson(b + '/api/v1/mining-info'),
+      fetchJson(b + '/api/v1/supply-sink'),
+      fetchJson(b + '/api/v1/genesis-proof'),
+      fetchJson(b + '/api/v1/peers')
+    ]);
+    const tip = Number(mining.block_height || 0);
+    const heights = [];
+    for (let h = tip; h >= Math.max(1, tip - 9); h--) heights.push(h);
+    const blocks = (await Promise.all(
+      heights.map(h => fetchJson(b + '/api/v1/block/' + h).catch(() => null))
+    )).filter(Boolean);
+
+    isPreviewMode = false;
+    setConnStatus('live', 'Live RPC • ' + b.replace(/^https?:\/\//, ''));
+    renderDashboard({ health, mining, supplySink, proof, blocks, peers });
+  } catch (e) {
+    if (!silent) loadSamplePreview();
+    else setConnStatus('err', 'RPC Offline');
+  }
+}
+
+function buildSampleData() {
+  const now = Math.floor(Date.now() / 1000);
+  const minerA = 'krss1_2f5472a6a78b2bcf7e5ec34e88f9c654610ab32d2e3dee4b7ca49d6a280256d7';
+  const minerB = 'krss1_a4c7caecb05e9b50f2ba1d6ec287e97c087dcba35a84999ae9071fedabc4409e';
+  const anchor = '0000000000000000000147e81c1158768af0ae8acfb3a2c2df2b4c32bc231316';
+  const blocks = [];
+  for (let i = 0; i < 10; i++) {
+    const h = 185 - i;
+    const hexFill = h.toString(16).padStart(4, '0');
+    blocks.push({
+      height: h,
+      prev_hash: i === 9 ? anchor : ('0000000000a8f1c3e2b4d9' + (h - 1).toString(16).padStart(4, '0') + '77c1e9a4b2d8f01928374655aa11bb22cc33dd'),
+      pow_hash: '0000000000a8f1c3e2b4d9' + hexFill + '77c1e9a4b2d8f01928374655aa11bb22cc33dd',
+      tx_root: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      witness_root: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+      state_root: 'fc7edcfca600150d805d9c3367efa778cb3bacb5d937574df21e01332d997237',
+      target: '0000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+      nonce: 104820 + i * 3191,
+      miner: i % 3 === 0 ? minerB : minerA,
+      tx_count: i === 0 ? 2 : (i % 4 === 0 ? 1 : 0),
+      timestamp: now - i * 60
+    });
+  }
+  return {
+    health: { version: '1.0.1', chain_id: 1263665152, mempool_size: 1, total_accounts: 14 },
+    mining: {
+      block_height: 185,
+      cumulative_work: '9820',
+      next_block_reward_krss: 5.0,
+      total_mined_krss: 925.0,
+      max_supply_krss: 21000000,
+      avg_local_hashrate_hs: 412.6,
+      connected_peers: 3
+    },
+    supplySink: {
+      vaulted_escrow_krss: 150.0,
+      vaulted_pct: 16.21,
+      effective_circulating_krss: 775.0,
+      pending_unvault_count: 2,
+      active_capabilities_count: 3
+    },
+    proof: {
+      chain_id: 1263665152,
+      genesis_premine_quanta: 0,
+      supply_conserved: true,
+      zero_premine_verified: true,
+      current_height: 185,
+      block_1: { prev_hash_anchor: anchor }
+    },
+    blocks,
+    peers: { peers: ['seed-1.korsis.example:30333', 'seed-2.korsis.example:30333', 'seed-3.korsis.example:30333'] },
+    sampleCaps: [
+      {
+        delegate: minerB,
+        max_per_tx_krss: 5.0,
+        max_per_epoch_krss: 20.0,
+        spent_this_epoch_krss: 5.5,
+        expiry_height: 500000,
+        revoked: false
+      }
+    ]
+  };
+}
+
+function loadSamplePreview() {
+  isPreviewMode = true;
+  setConnStatus('preview', 'Sample Preview');
+  renderDashboard(buildSampleData());
+}
+
+connectLive();
+refreshTimer = setInterval(() => {
+  if (!isPreviewMode && document.getElementById('autoRefresh').checked) {
+    connectLive(true);
+  }
+}, 10000);
+</script>
+</body>
+</html>

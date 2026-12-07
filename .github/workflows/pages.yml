@@ -92,7 +92,7 @@ jobs:
           </style></head><body><main><p><a href="../">&larr; Back to Korsis</a></p>{body}</main></body></html>"""
           pathlib.Path("_site/docs/whitepaper.html").write_text(doc, encoding="utf-8")
           PY
-          sed -i 's|\.\./docs/WHITEPAPER.md|./docs/whitepaper.html|g' _site/index.html
+          sed -i 's|\.\./docs/WHITEPAPER.md|./docs/whitepaper.html|g' _site/index.html _site/explorer.html
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
