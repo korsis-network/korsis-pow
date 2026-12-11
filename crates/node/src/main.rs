@@ -15,7 +15,8 @@ use korsis_protocol::{
     MAX_FUTURE_DRIFT_SECS, MAX_SUPPLY_QUANTA, MAX_TXS_PER_BLOCK, MTP_WINDOW,
 };
 use korsis_rpc::{
-    build_router, NodeRpcState, MAX_GENESIS_PROOF_CONCURRENCY, MAX_NODE_TX_VALIDATIONS,
+    build_router, NodeRpcState, MAX_BLOCK_SUBMISSIONS_CONCURRENCY, MAX_GENESIS_PROOF_CONCURRENCY,
+    MAX_NODE_TX_VALIDATIONS,
 };
 use korsis_storage::{ChainStore, StorageError, MAX_REORG_DEPTH};
 use std::collections::BTreeSet;
@@ -1627,13 +1628,17 @@ async fn run_node() -> Result<(), String> {
         store,
         peers,
         node_identity,
+        miner_interrupt,
         chain_id,
+        devnet: is_devnet,
+        pow_cfg,
         total_hashes,
         start_unix: now_unix(),
         tx_rate_limiter: Arc::new(Mutex::new((0, 0))),
         tx_validation_semaphore,
         genesis_proof_cache: Arc::new(Mutex::new(None)),
         genesis_proof_sem: Arc::new(Semaphore::new(MAX_GENESIS_PROOF_CONCURRENCY)),
+        block_submit_sem: Arc::new(Semaphore::new(MAX_BLOCK_SUBMISSIONS_CONCURRENCY)),
         cors_allow_origin,
     };
     tracing::info!(

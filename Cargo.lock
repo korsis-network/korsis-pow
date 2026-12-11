@@ -796,6 +796,7 @@ dependencies = [
  "hex",
  "korsis-cryptography",
  "korsis-networking",
+ "korsis-pow",
  "korsis-protocol",
  "korsis-storage",
  "serde",
