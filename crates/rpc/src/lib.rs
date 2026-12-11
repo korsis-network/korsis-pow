@@ -8,20 +8,31 @@ use axum::{
 };
 use korsis_cryptography::Address;
 use korsis_networking::{NodeIdentity, P2pMessage};
-use korsis_protocol::{
-    block_reward, expected_cumulative_minted, LedgerState, Mempool, SignedTransaction,
-    BASE_UNIT_QUANTA, CHAIN_ID_DEVNET, MAX_SUPPLY_QUANTA,
+use korsis_pow::{
+    block_work, hash_meets_target, initial_target, korsis_pow_hash, pow_limit, retarget_asert,
+    AsertAnchor, PowConfig,
 };
-use korsis_storage::{ChainStore, GenesisProofSnapshot};
+use korsis_protocol::{
+    block_reward, compute_tx_root, compute_witness_root, expected_cumulative_minted,
+    median_time_past, Block, BlockHeader, LedgerState, Mempool, SignedTransaction,
+    BASE_UNIT_QUANTA, CHAIN_ID_DEVNET, MAX_BLOCK_BYTES, MAX_FUTURE_DRIFT_SECS, MAX_SUPPLY_QUANTA,
+    MAX_TXS_PER_BLOCK, MTP_WINDOW,
+};
+use korsis_storage::{ChainStore, GenesisProofSnapshot, StorageError};
 use serde::Serialize;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_RPC_BODY_BYTES: usize = 128 * 1024;
+/// JSON encoding of byte arrays expands ~4x over bincode; cap submit-block body proportionally.
+pub const MAX_BLOCK_RPC_BODY_BYTES: usize = MAX_BLOCK_BYTES * 5;
 pub const MAX_TX_SUBMISSIONS_PER_SEC: u64 = 50;
 pub const MAX_NODE_TX_VALIDATIONS: usize = 16;
 pub const MAX_GENESIS_PROOF_CONCURRENCY: usize = 2;
+pub const MAX_BLOCK_SUBMISSIONS_CONCURRENCY: usize = 2;
+const TEMPLATE_DRIFT_SAFETY_MARGIN_SECS: u64 = 15;
 
 pub type GenesisProofCache = Arc<Mutex<Option<([u8; 32], u64, GenesisProofSnapshot)>>>;
 
@@ -32,13 +43,17 @@ pub struct NodeRpcState {
     pub store: Arc<ChainStore>,
     pub peers: Arc<RwLock<BTreeSet<String>>>,
     pub node_identity: Arc<NodeIdentity>,
+    pub miner_interrupt: Arc<AtomicBool>,
     pub chain_id: u64,
+    pub devnet: bool,
+    pub pow_cfg: PowConfig,
     pub total_hashes: Arc<AtomicU64>,
     pub start_unix: u64,
     pub tx_rate_limiter: Arc<Mutex<(u64, u64)>>,
     pub tx_validation_semaphore: Arc<tokio::sync::Semaphore>,
     pub genesis_proof_cache: GenesisProofCache,
     pub genesis_proof_sem: Arc<tokio::sync::Semaphore>,
+    pub block_submit_sem: Arc<tokio::sync::Semaphore>,
     pub cors_allow_origin: Option<String>,
 }
 
@@ -48,12 +63,127 @@ struct MiningInfo {
     version: &'static str,
     pow_algorithm: &'static str,
     block_height: u64,
+    tip_hash: String,
     cumulative_work: String,
     next_block_reward_krss: f64,
     total_mined_krss: f64,
     max_supply_krss: f64,
     avg_local_hashrate_hs: f64,
     connected_peers: usize,
+}
+
+#[derive(Serialize)]
+struct PowParamsResponse {
+    algorithm: &'static str,
+    argon2_variant: &'static str,
+    argon2_version: &'static str,
+    memory_kib: u32,
+    iterations: u32,
+    parallelism: u32,
+    output_len: usize,
+    target_block_secs: u64,
+    asert_halflife_secs: i64,
+    salt_hex: String,
+    target_hex: String,
+}
+
+#[derive(Serialize)]
+struct BlockTemplateResponse {
+    header: BlockHeader,
+    /// Exact canonical bincode-serialized `BlockHeader` bytes used as Argon2id input.
+    /// Non-Rust Stratum servers can patch `timestamp` (u64 LE) at `timestamp_offset` and
+    /// `nonce` (u64 LE) at `nonce_offset` directly in-place without implementing bincode.
+    header_bincode_hex: String,
+    timestamp_offset: usize,
+    nonce_offset: usize,
+    transactions: Vec<SignedTransaction>,
+    pow_params: PowParamsResponse,
+    min_timestamp_exclusive: u64,
+    max_timestamp_inclusive: u64,
+    reward_quanta: u64,
+    fees_quanta: u64,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Computes the exact byte offsets of `timestamp` and `nonce` in `header.canonical_bytes()`.
+fn compute_header_field_offsets(header: &BlockHeader, base_bytes: &[u8]) -> (usize, usize) {
+    let mut ts_mut = header.clone();
+    ts_mut.timestamp = ts_mut.timestamp.wrapping_add(1);
+    let ts_bytes = ts_mut.canonical_bytes();
+    let timestamp_offset = base_bytes
+        .iter()
+        .zip(ts_bytes.iter())
+        .position(|(a, b)| a != b)
+        .unwrap_or(0);
+
+    let mut nonce_mut = header.clone();
+    nonce_mut.nonce = nonce_mut.nonce.wrapping_add(1);
+    let nonce_bytes = nonce_mut.canonical_bytes();
+    let nonce_offset = base_bytes
+        .iter()
+        .zip(nonce_bytes.iter())
+        .position(|(a, b)| a != b)
+        .unwrap_or(0);
+
+    (timestamp_offset, nonce_offset)
+}
+
+fn compute_pow_salt(header: &BlockHeader) -> [u8; 16] {
+    let mut salt = [0u8; 16];
+    salt[..8].copy_from_slice(&header.prev_hash[..8]);
+    salt[8..16].copy_from_slice(&header.height.to_le_bytes());
+    salt
+}
+
+fn expected_target_from_store(
+    store: &ChainStore,
+    next_height: u64,
+    devnet: bool,
+    cfg: PowConfig,
+) -> Result<[u8; 32], StorageError> {
+    if next_height <= 1 {
+        return Ok(initial_target(devnet));
+    }
+    let b1 = store
+        .load_block(1)?
+        .ok_or_else(|| StorageError::Db("missing block #1 for ASERT anchor".into()))?;
+    let prev_h = next_height - 1;
+    let prev_b = store
+        .load_block(prev_h)?
+        .ok_or_else(|| StorageError::Db(format!("missing parent block #{prev_h}")))?;
+    let anchor =
+        AsertAnchor::from_block_one(b1.header.timestamp, b1.header.target, cfg.target_block_secs);
+    Ok(retarget_asert(
+        &anchor,
+        prev_h,
+        prev_b.header.timestamp,
+        cfg.target_block_secs,
+        cfg.asert_halflife_secs,
+        pow_limit(devnet),
+    ))
+}
+
+fn recent_mtp_from_store(store: &ChainStore, tip_height: u64) -> Result<u64, StorageError> {
+    if tip_height == 0 {
+        return Ok(0);
+    }
+    let start = tip_height
+        .saturating_sub((MTP_WINDOW as u64).saturating_sub(1))
+        .max(1);
+    let mut ts = Vec::with_capacity(MTP_WINDOW);
+    for h in start..=tip_height {
+        let b = store
+            .load_block(h)?
+            .ok_or_else(|| StorageError::Db(format!("missing block #{h} for MTP")))?;
+        ts.push(b.header.timestamp);
+    }
+    Ok(median_time_past(&ts))
 }
 
 async fn add_cors_headers(
@@ -104,7 +234,7 @@ async fn add_cors_headers(
 }
 
 pub fn build_router(state: NodeRpcState) -> Router {
-    Router::new()
+    let standard_routes = Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/supply", get(supply))
         .route("/api/v1/supply-sink", get(supply_sink))
@@ -115,7 +245,18 @@ pub fn build_router(state: NodeRpcState) -> Router {
         .route("/api/v1/capabilities/:addr", get(capabilities))
         .route("/api/v1/block/:height", get(get_block))
         .route("/api/v1/tx", post(submit_tx))
-        .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES))
+        .route(
+            "/api/v1/block-template/:miner_addr",
+            get(get_block_template),
+        )
+        .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES));
+
+    let block_submit_route = Router::new()
+        .route("/api/v1/submit-block", post(submit_block))
+        .layer(DefaultBodyLimit::max(MAX_BLOCK_RPC_BODY_BYTES));
+
+    standard_routes
+        .merge(block_submit_route)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             add_cors_headers,
@@ -129,11 +270,12 @@ async fn health(State(s): State<NodeRpcState>) -> Json<serde_json::Value> {
     let p = s.peers.read().unwrap_or_else(|e| e.into_inner()).len();
     Json(serde_json::json!({
         "network": "Korsis (KRSS) Zero-Premine PoW",
-        "version": "1.0.1",
+        "version": env!("CARGO_PKG_VERSION"),
         "status": "ok",
         "chain_id": s.chain_id,
         "peer_id": s.node_identity.peer_id().to_krss_string(),
         "block_height": l.height,
+        "tip_hash": hex::encode(l.last_block_hash),
         "cumulative_work": l.cumulative_work.to_string(),
         "mempool_size": m.len(),
         "total_accounts": l.accounts.len(),
@@ -188,8 +330,6 @@ async fn supply_sink(State(s): State<NodeRpcState>) -> Json<serde_json::Value> {
 }
 
 async fn genesis_proof(State(s): State<NodeRpcState>) -> (StatusCode, Json<serde_json::Value>) {
-    // Serve tip-keyed cached genesis-proof snapshot in O(1) when tip is unchanged,
-    // and bound concurrent uncached MVCC snapshot scans via `genesis_proof_sem`.
     let (tip_hash, tip_height) = {
         let l = s.ledger.read().unwrap_or_else(|e| e.into_inner());
         (l.last_block_hash, l.height)
@@ -252,7 +392,6 @@ async fn genesis_proof(State(s): State<NodeRpcState>) -> (StatusCode, Json<serde
 
     match snap.block_1 {
         Some(b1) => {
-            // Reject contradictory height == 0 with block_1 present.
             if snap.height == 0 {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -316,17 +455,14 @@ async fn genesis_proof(State(s): State<NodeRpcState>) -> (StatusCode, Json<serde
 async fn mining_info(State(s): State<NodeRpcState>) -> Json<MiningInfo> {
     let l = s.ledger.read().unwrap_or_else(|e| e.into_inner());
     let p = s.peers.read().unwrap_or_else(|e| e.into_inner()).len();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let elapsed = now.saturating_sub(s.start_unix).max(1) as f64;
+    let elapsed = now_unix().saturating_sub(s.start_unix).max(1) as f64;
     let hashes = s.total_hashes.load(Ordering::Relaxed) as f64;
     Json(MiningInfo {
         network: "Korsis (KRSS)",
-        version: "1.0.1",
+        version: env!("CARGO_PKG_VERSION"),
         pow_algorithm: "KorsisHash-v1 (Argon2id + SHA3-256)",
         block_height: l.height,
+        tip_hash: hex::encode(l.last_block_hash),
         cumulative_work: l.cumulative_work.to_string(),
         next_block_reward_krss: (block_reward(l.height.saturating_add(1)) as f64)
             / (BASE_UNIT_QUANTA as f64),
@@ -455,10 +591,7 @@ async fn submit_tx(
     State(s): State<NodeRpcState>,
     Json(tx): Json<SignedTransaction>,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = now_unix();
     let allowed = {
         let mut rl = s.tx_rate_limiter.lock().unwrap_or_else(|e| e.into_inner());
         if rl.0 != now {
@@ -492,8 +625,6 @@ async fn submit_tx(
     let mempool = s.mempool.clone();
     let chain_id = s.chain_id;
     let tx_for_val = tx.clone();
-    // Move `permit` into the blocking closure so cancelling the HTTP request cannot
-    // release the semaphore permit before the blocking PQ validation actually finishes.
     let res = match tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let l = ledger.read().unwrap_or_else(|e| e.into_inner());
@@ -543,14 +674,369 @@ async fn submit_tx(
     }
 }
 
+/// External Mining Pool Interface (`GET /api/v1/block-template/:miner_addr`):
+/// Builds the next canonical ASERT-2D `BlockHeader` template paying coinbase + fees to `miner_addr`,
+/// including pre-serialized `header_bincode_hex`, `timestamp_offset`, `nonce_offset`, and `salt_hex`
+/// so Stratum backends in any language can hash `KorsisHash-v1` directly without re-implementing bincode.
+async fn get_block_template(
+    State(s): State<NodeRpcState>,
+    Path(miner_addr_str): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let Ok(miner_addr) = Address::from_krss_string(&miner_addr_str) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "invalid krss1_ post-quantum miner address" })),
+        );
+    };
+
+    let (next_h, prev_hash, mut sim_state, txs) = {
+        let l = s.ledger.read().unwrap_or_else(|e| e.into_inner());
+        let txs = s
+            .mempool
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot_sorted();
+        (
+            l.height.saturating_add(1),
+            l.last_block_hash,
+            l.clone(),
+            txs,
+        )
+    };
+
+    let st_c = s.store.clone();
+    let devnet = s.devnet;
+    let pow_cfg = s.pow_cfg;
+    let (target, min_ts) = match tokio::task::spawn_blocking(move || {
+        let t = expected_target_from_store(&st_c, next_h, devnet, pow_cfg)?;
+        let mtp = recent_mtp_from_store(&st_c, next_h.saturating_sub(1))?;
+        Ok::<([u8; 32], u64), StorageError>((t, mtp))
+    })
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(e)) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(
+                    serde_json::json!({ "error": format!("storage error computing template: {e}") }),
+                ),
+            );
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("blocking worker error: {e}") })),
+            );
+        }
+    };
+
+    let now = now_unix();
+    let ts = now.max(min_ts.saturating_add(1));
+    let max_ts = now.saturating_add(MAX_FUTURE_DRIFT_SECS);
+    if ts
+        > now
+            .saturating_add(MAX_FUTURE_DRIFT_SECS.saturating_sub(TEMPLATE_DRIFT_SAFETY_MARGIN_SECS))
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({ "error": "MTP near future-drift cap; retry shortly" })),
+        );
+    }
+
+    let mut accepted = Vec::new();
+    let mut fees_quanta: u64 = 0;
+    let mut packed_bytes: usize = 300;
+    for tx in txs {
+        let sz = tx.encoded_size();
+        if packed_bytes.saturating_add(sz) > MAX_BLOCK_BYTES {
+            continue;
+        }
+        if sim_state
+            .apply_transaction(&tx, s.chain_id, Some(miner_addr), next_h)
+            .is_ok()
+        {
+            packed_bytes = packed_bytes.saturating_add(sz);
+            fees_quanta = fees_quanta.saturating_add(tx.payload.fee);
+            accepted.push(tx);
+        }
+    }
+
+    let reward_quanta = match sim_state.credit_coinbase(next_h, miner_addr) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("credit_coinbase failed: {e}") })),
+            );
+        }
+    };
+    sim_state.height = next_h;
+
+    let header = BlockHeader {
+        height: next_h,
+        prev_hash,
+        tx_root: compute_tx_root(&accepted),
+        witness_root: compute_witness_root(&accepted),
+        state_root: sim_state.state_root(),
+        timestamp: ts,
+        target,
+        nonce: 0,
+        miner: miner_addr,
+    };
+
+    let header_bytes = header.canonical_bytes();
+    let (timestamp_offset, nonce_offset) = compute_header_field_offsets(&header, &header_bytes);
+    let salt = compute_pow_salt(&header);
+
+    let resp = BlockTemplateResponse {
+        header,
+        header_bincode_hex: hex::encode(&header_bytes),
+        timestamp_offset,
+        nonce_offset,
+        transactions: accepted,
+        pow_params: PowParamsResponse {
+            algorithm: "KorsisHash-v1 (Argon2id + SHA3-256)",
+            argon2_variant: "Argon2id",
+            argon2_version: "0x13",
+            memory_kib: pow_cfg.memory_kib,
+            iterations: pow_cfg.iterations,
+            parallelism: 1,
+            output_len: 32,
+            target_block_secs: pow_cfg.target_block_secs,
+            asert_halflife_secs: pow_cfg.asert_halflife_secs,
+            salt_hex: hex::encode(salt),
+            target_hex: hex::encode(target),
+        },
+        min_timestamp_exclusive: min_ts,
+        max_timestamp_inclusive: max_ts,
+        reward_quanta,
+        fees_quanta,
+    };
+
+    match serde_json::to_value(resp) {
+        Ok(v) => (StatusCode::OK, Json(v)),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("template serialization error: {e}") })),
+        ),
+    }
+}
+
+/// External Mining Pool Interface (`POST /api/v1/submit-block`):
+/// Enforces cheap metadata/MTP/ASERT-target/tx_root/witness_root pre-checks before bounded
+/// Argon2id PoW verification, commits via `apply_block_in_place` + `commit_block_with_undo`,
+/// interrupts local solo mining, and gossips over authenticated ML-KEM-768 P2P.
+async fn submit_block(
+    State(s): State<NodeRpcState>,
+    Json(block): Json<Block>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if block.transactions.len() > MAX_TXS_PER_BLOCK || block.encoded_size() > MAX_BLOCK_BYTES {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                serde_json::json!({ "accepted": false, "code": "invalid_size", "error": "block exceeds MAX_TXS_PER_BLOCK or MAX_BLOCK_BYTES" }),
+            ),
+        );
+    }
+
+    let (cur_h, cur_hash) = {
+        let l = s.ledger.read().unwrap_or_else(|e| e.into_inner());
+        (l.height, l.last_block_hash)
+    };
+    if block.header.height != cur_h.saturating_add(1) || block.header.prev_hash != cur_hash {
+        return (
+            StatusCode::CONFLICT,
+            Json(
+                serde_json::json!({ "accepted": false, "code": "stale", "error": "stale block or height mismatch" }),
+            ),
+        );
+    }
+
+    if compute_tx_root(&block.transactions) != block.header.tx_root {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                serde_json::json!({ "accepted": false, "code": "invalid_tx_root", "error": "invalid tx_root" }),
+            ),
+        );
+    }
+    if compute_witness_root(&block.transactions) != block.header.witness_root {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                serde_json::json!({ "accepted": false, "code": "invalid_witness_root", "error": "invalid witness_root" }),
+            ),
+        );
+    }
+
+    let Ok(permit) = s.block_submit_sem.clone().try_acquire_owned() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(
+                serde_json::json!({ "accepted": false, "code": "busy", "error": "block verification queue busy; retry shortly" }),
+            ),
+        );
+    };
+
+    let st_c = s.store.clone();
+    let hdr_clone = block.header.clone();
+    let submitted_pow = block.pow_hash;
+    let devnet = s.devnet;
+    let pow_cfg = s.pow_cfg;
+    let precheck = match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let min_ts = recent_mtp_from_store(&st_c, cur_h)
+            .map_err(|e| ("storage_error", format!("storage error computing MTP: {e}")))?;
+        let max_ts = now_unix().saturating_add(MAX_FUTURE_DRIFT_SECS);
+        if hdr_clone.timestamp <= min_ts || hdr_clone.timestamp > max_ts {
+            return Err((
+                "invalid_timestamp",
+                "block timestamp out of MTP / future-drift bounds".to_string(),
+            ));
+        }
+        let exp_target =
+            expected_target_from_store(&st_c, cur_h + 1, devnet, pow_cfg).map_err(|e| {
+                (
+                    "storage_error",
+                    format!("storage error computing ASERT target: {e}"),
+                )
+            })?;
+        if hdr_clone.target != exp_target {
+            return Err((
+                "invalid_target",
+                "invalid ASERT difficulty target".to_string(),
+            ));
+        }
+        let calc_hash = korsis_pow_hash(&hdr_clone, pow_cfg).map_err(|_| {
+            (
+                "pow_error",
+                "Argon2id PoW hash computation failed".to_string(),
+            )
+        })?;
+        if calc_hash != submitted_pow || !hash_meets_target(&calc_hash, &hdr_clone.target) {
+            return Err((
+                "invalid_pow",
+                "invalid proof-of-work hash or target not met".to_string(),
+            ));
+        }
+        Ok(())
+    })
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(
+                    serde_json::json!({ "accepted": false, "code": "worker_error", "error": format!("pow worker error: {e}") }),
+                ),
+            );
+        }
+    };
+
+    if let Err((code_str, reason)) = precheck {
+        let status = if code_str == "storage_error" {
+            StatusCode::INTERNAL_SERVER_ERROR
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        return (
+            status,
+            Json(serde_json::json!({ "accepted": false, "code": code_str, "error": reason })),
+        );
+    }
+
+    // Atomic incremental commit with undo journal (matches node gossip & solo miner path)
+    let committed_state = {
+        let mut l = s.ledger.write().unwrap_or_else(|e| e.into_inner());
+        if l.height.saturating_add(1) != block.header.height
+            || l.last_block_hash != block.header.prev_hash
+        {
+            return (
+                StatusCode::CONFLICT,
+                Json(
+                    serde_json::json!({ "accepted": false, "code": "stale", "error": "tip advanced during validation" }),
+                ),
+            );
+        }
+        let work_delta = block_work(&block.header.target);
+        let undo = match l.apply_block_in_place(&block, s.chain_id, work_delta) {
+            Ok(u) => u,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(
+                        serde_json::json!({ "accepted": false, "code": "invalid_state", "error": format!("block state transition failed: {e}") }),
+                    ),
+                );
+            }
+        };
+        if let Err(e) = s.store.commit_block_with_undo(&block, &l, &undo) {
+            l.revert_block(&undo);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(
+                    serde_json::json!({ "accepted": false, "code": "storage_error", "error": format!("storage commit failed: {e}") }),
+                ),
+            );
+        }
+        l.clone()
+    };
+
+    {
+        let mut mp = s.mempool.write().unwrap_or_else(|e| e.into_inner());
+        mp.remove_included(&block.transactions);
+        mp.prune_invalid(&committed_state, s.chain_id);
+    }
+    s.miner_interrupt.store(true, Ordering::SeqCst);
+
+    let pow_hex = hex::encode(block.pow_hash);
+    let height = block.header.height;
+    let peers: Vec<String> = s
+        .peers
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .cloned()
+        .collect();
+    if !peers.is_empty() {
+        korsis_networking::enqueue_broadcast_to_peers(
+            &peers,
+            &P2pMessage::NewBlock(block),
+            &s.node_identity,
+            s.devnet,
+        );
+    }
+
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "accepted": true,
+            "height": height,
+            "pow_hash": pow_hex
+        })),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use korsis_cryptography::{Keypair, SlhDsaKeypair};
+    use korsis_pow::mine_header_multithreaded;
     use korsis_protocol::{
         compute_tx_root, compute_witness_root, Block, BlockHeader, TransactionPayload, TxKind,
         Witness, CHAIN_ID_DEVNET, MIN_TX_FEE_QUANTA,
     };
+
+    fn test_pow_cfg() -> PowConfig {
+        PowConfig {
+            memory_kib: 64,
+            iterations: 1,
+            target_block_secs: 10,
+            asert_halflife_secs: 600,
+        }
+    }
 
     #[tokio::test]
     async fn test_e2e_genesis_proof_supply_sink_and_slh_clawback() {
@@ -595,24 +1081,28 @@ mod tests {
             store: store.clone(),
             peers: Arc::new(RwLock::new(BTreeSet::new())),
             node_identity: Arc::new(NodeIdentity::generate(CHAIN_ID_DEVNET)),
+            miner_interrupt: Arc::new(AtomicBool::new(false)),
             chain_id: CHAIN_ID_DEVNET,
+            devnet: true,
+            pow_cfg: test_pow_cfg(),
             total_hashes: Arc::new(AtomicU64::new(1000)),
             start_unix: 1_764_800_000,
             tx_rate_limiter: Arc::new(Mutex::new((0, 0))),
             tx_validation_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_NODE_TX_VALIDATIONS)),
             genesis_proof_cache: Arc::new(Mutex::new(None)),
             genesis_proof_sem: Arc::new(tokio::sync::Semaphore::new(MAX_GENESIS_PROOF_CONCURRENCY)),
+            block_submit_sem: Arc::new(tokio::sync::Semaphore::new(
+                MAX_BLOCK_SUBMISSIONS_CONCURRENCY,
+            )),
             cors_allow_origin: Some("*".into()),
         };
 
-        // 1. Verify /api/v1/genesis-proof including supply conservation
         let (proof_code, Json(proof)) = genesis_proof(State(rpc_state.clone())).await;
         assert_eq!(proof_code, StatusCode::OK);
         assert_eq!(proof["zero_premine_verified"], true);
         assert_eq!(proof["supply_conserved"], true);
         assert_eq!(proof["block_1"]["prev_hash_anchor"], hex::encode(anchor));
 
-        // 2. Submit full ML-DSA-65 tx (fee >= MIN_FEE_PER_BYTE * size)
         let p0 = TransactionPayload {
             chain_id: CHAIN_ID_DEVNET,
             signer: miner.address(),
@@ -640,7 +1130,6 @@ mod tests {
             .apply_transaction(&tx0, CHAIN_ID_DEVNET, Some(miner.address()), 5)
             .unwrap();
 
-        // 3. Submit compressed (--omit-pubkey) tx + StartUnvault of 10.0 KRSS
         let p1 = TransactionPayload {
             chain_id: CHAIN_ID_DEVNET,
             signer: miner.address(),
@@ -670,13 +1159,11 @@ mod tests {
             .apply_transaction(&tx1, CHAIN_ID_DEVNET, Some(miner.address()), 5)
             .unwrap();
 
-        // 4. Verify /api/v1/supply-sink reflects 10.0 KRSS vaulted + cached pubkey
         let Json(sink) = supply_sink(State(rpc_state.clone())).await;
         assert_eq!(sink["vaulted_escrow_krss"], 10.0);
         assert_eq!(sink["pending_unvault_count"], 1);
         assert_eq!(sink["cached_pubkeys_count"], 1);
 
-        // 5. Fire zero-balance SLH-DSA-128s ClawbackUnvault (capped fee)
         let p2 = TransactionPayload {
             chain_id: CHAIN_ID_DEVNET,
             signer: cold_slh.address(),
@@ -759,7 +1246,6 @@ mod tests {
 
         let mut ledger_state = LedgerState::zero_premine_genesis_with_anchor(anchor);
         store.save_state(&ledger_state).unwrap();
-        // Inject contradictory Block #1 while state height remains 0 -> must return HTTP 500.
         let b1 = Block {
             header: BlockHeader {
                 height: 1,
@@ -783,19 +1269,24 @@ mod tests {
             store: store.clone(),
             peers: Arc::new(RwLock::new(BTreeSet::new())),
             node_identity: Arc::new(NodeIdentity::generate_with_anchor(CHAIN_ID_DEVNET, anchor)),
+            miner_interrupt: Arc::new(AtomicBool::new(false)),
             chain_id: CHAIN_ID_DEVNET,
+            devnet: true,
+            pow_cfg: test_pow_cfg(),
             total_hashes: Arc::new(AtomicU64::new(0)),
             start_unix: 1_764_800_000,
             tx_rate_limiter: Arc::new(Mutex::new((0, 0))),
             tx_validation_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_NODE_TX_VALIDATIONS)),
             genesis_proof_cache: Arc::new(Mutex::new(None)),
             genesis_proof_sem: Arc::new(tokio::sync::Semaphore::new(1)),
+            block_submit_sem: Arc::new(tokio::sync::Semaphore::new(
+                MAX_BLOCK_SUBMISSIONS_CONCURRENCY,
+            )),
             cors_allow_origin: None,
         };
         let (code, _) = genesis_proof(State(rpc_state.clone())).await;
         assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
 
-        // Commit valid Block #1, update tip, verify cache populates and serves even while sem is saturated.
         ledger_state.credit_coinbase(1, miner.address()).unwrap();
         ledger_state.height = 1;
         ledger_state.last_block_hash = [1u8; 32];
@@ -824,7 +1315,6 @@ mod tests {
         assert_eq!(ok_body["current_height"], 1);
         assert_eq!(ok_body["zero_premine_verified"], true);
 
-        // Hold the only semaphore permit: cached tip hit still returns 200 OK without touching disk.
         let _held = rpc_state
             .genesis_proof_sem
             .clone()
@@ -833,10 +1323,138 @@ mod tests {
         let (hit_code, _) = genesis_proof(State(rpc_state.clone())).await;
         assert_eq!(hit_code, StatusCode::OK);
 
-        // Invalidate cache by advancing tip: saturated semaphore now returns 503 SERVICE_UNAVAILABLE.
         rpc_state.ledger.write().unwrap().height = 2;
         let (busy_code, _) = genesis_proof(State(rpc_state)).await;
         assert_eq!(busy_code, StatusCode::SERVICE_UNAVAILABLE);
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_pool_block_template_and_submit_block() {
+        let dir = std::env::temp_dir().join(format!("korsis-rpc-pool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(ChainStore::open(&dir).unwrap());
+        let anchor = [0x55u8; 32];
+        store.init_or_verify_genesis_anchor(Some(anchor)).unwrap();
+        let pool_miner = Keypair::generate_ml_dsa_65().unwrap();
+
+        let ledger_state = LedgerState::zero_premine_genesis_with_anchor(anchor);
+        store.save_state(&ledger_state).unwrap();
+
+        let cfg = test_pow_cfg();
+        let rpc_state = NodeRpcState {
+            ledger: Arc::new(RwLock::new(ledger_state)),
+            mempool: Arc::new(RwLock::new(Mempool::default())),
+            store: store.clone(),
+            peers: Arc::new(RwLock::new(BTreeSet::new())),
+            node_identity: Arc::new(NodeIdentity::generate_with_anchor(CHAIN_ID_DEVNET, anchor)),
+            miner_interrupt: Arc::new(AtomicBool::new(false)),
+            chain_id: CHAIN_ID_DEVNET,
+            devnet: true,
+            pow_cfg: cfg,
+            total_hashes: Arc::new(AtomicU64::new(0)),
+            start_unix: now_unix(),
+            tx_rate_limiter: Arc::new(Mutex::new((0, 0))),
+            tx_validation_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_NODE_TX_VALIDATIONS)),
+            genesis_proof_cache: Arc::new(Mutex::new(None)),
+            genesis_proof_sem: Arc::new(tokio::sync::Semaphore::new(MAX_GENESIS_PROOF_CONCURRENCY)),
+            block_submit_sem: Arc::new(tokio::sync::Semaphore::new(
+                MAX_BLOCK_SUBMISSIONS_CONCURRENCY,
+            )),
+            cors_allow_origin: None,
+        };
+
+        // 1. Invalid miner address rejected
+        let (bad_addr_code, _) =
+            get_block_template(State(rpc_state.clone()), Path("not_krss".into())).await;
+        assert_eq!(bad_addr_code, StatusCode::BAD_REQUEST);
+
+        // 2. Fetch canonical template for Block #1 and verify pre-serialized bincode + offsets + salt
+        let (tpl_code, Json(tpl_val)) = get_block_template(
+            State(rpc_state.clone()),
+            Path(pool_miner.address().to_krss_string()),
+        )
+        .await;
+        assert_eq!(tpl_code, StatusCode::OK);
+        let header: BlockHeader = serde_json::from_value(tpl_val["header"].clone()).unwrap();
+        let txs: Vec<SignedTransaction> =
+            serde_json::from_value(tpl_val["transactions"].clone()).unwrap();
+        assert_eq!(header.height, 1);
+        assert_eq!(header.prev_hash, anchor);
+
+        let mut raw_header = hex::decode(tpl_val["header_bincode_hex"].as_str().unwrap()).unwrap();
+        assert_eq!(raw_header, header.canonical_bytes());
+        let ts_off = tpl_val["timestamp_offset"].as_u64().unwrap() as usize;
+        let nonce_off = tpl_val["nonce_offset"].as_u64().unwrap() as usize;
+        assert_eq!(
+            &raw_header[ts_off..ts_off + 8],
+            &header.timestamp.to_le_bytes()
+        );
+        assert_eq!(
+            &raw_header[nonce_off..nonce_off + 8],
+            &header.nonce.to_le_bytes()
+        );
+
+        let salt_bytes = hex::decode(tpl_val["pow_params"]["salt_hex"].as_str().unwrap()).unwrap();
+        assert_eq!(salt_bytes.len(), 16);
+        assert_eq!(&salt_bytes[..8], &anchor[..8]);
+        assert_eq!(&salt_bytes[8..16], &1u64.to_le_bytes());
+
+        // 3. Unsolved block rejected cleanly (400)
+        let bad_blk = Block {
+            header: header.clone(),
+            pow_hash: [0xFFu8; 32],
+            transactions: txs.clone(),
+        };
+        let (rej_code, Json(rej_body)) =
+            submit_block(State(rpc_state.clone()), Json(bad_blk)).await;
+        assert_eq!(rej_code, StatusCode::BAD_REQUEST);
+        assert_eq!(rej_body["accepted"], false);
+        assert_eq!(rej_body["code"], "invalid_pow");
+
+        // 4. Mine valid PoW, verify in-place nonce patching matches canonical_bytes(), and submit -> 200 OK
+        let (solved_hdr, pow_hash) = mine_header_multithreaded(
+            header,
+            cfg,
+            1,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicU64::new(0)),
+        )
+        .unwrap();
+        raw_header[nonce_off..nonce_off + 8].copy_from_slice(&solved_hdr.nonce.to_le_bytes());
+        assert_eq!(raw_header, solved_hdr.canonical_bytes());
+
+        let good_blk = Block {
+            header: solved_hdr,
+            pow_hash,
+            transactions: txs,
+        };
+        let (ok_code, Json(ok_body)) =
+            submit_block(State(rpc_state.clone()), Json(good_blk.clone())).await;
+        assert_eq!(ok_code, StatusCode::OK);
+        assert_eq!(ok_body["accepted"], true);
+        assert_eq!(ok_body["height"], 1);
+        assert!(rpc_state.miner_interrupt.load(Ordering::SeqCst));
+        assert_eq!(rpc_state.ledger.read().unwrap().height, 1);
+        assert_eq!(
+            rpc_state
+                .ledger
+                .read()
+                .unwrap()
+                .accounts
+                .get(&pool_miner.address())
+                .unwrap()
+                .balance,
+            5 * BASE_UNIT_QUANTA
+        );
+
+        // 5. Resubmitting the same block now returns 409 Conflict (stale)
+        let (stale_code, Json(stale_body)) =
+            submit_block(State(rpc_state.clone()), Json(good_blk)).await;
+        assert_eq!(stale_code, StatusCode::CONFLICT);
+        assert_eq!(stale_body["code"], "stale");
 
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
