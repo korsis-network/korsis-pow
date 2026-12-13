@@ -392,7 +392,7 @@ footer{
 <script>
 const rpcInput = document.getElementById('rpcInput');
 const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-rpcInput.value = 'http://' + (isLocal ? window.location.hostname : 'localhost') + ':8545';
+rpcInput.value = isLocal ? ('http://' + window.location.hostname + ':8545') : 'https://korsis-rpc.duckdns.org';
 
 let isPreviewMode = false;
 let currentTipHeight = 0;
@@ -692,7 +692,7 @@ function buildSampleData() {
   const now = Math.floor(Date.now() / 1000);
   const minerA = 'krss1_2f5472a6a78b2bcf7e5ec34e88f9c654610ab32d2e3dee4b7ca49d6a280256d7';
   const minerB = 'krss1_a4c7caecb05e9b50f2ba1d6ec287e97c087dcba35a84999ae9071fedabc4409e';
-  const anchor = '0000000000000000000147e81c1158768af0ae8acfb3a2c2df2b4c32bc231316';
+  const anchor = '0000000000000000000108e68bf3c6f13e58320bc762947f4ca3a1827c5f1a72';
   const blocks = [];
   for (let i = 0; i < 10; i++) {
     const h = 185 - i;
