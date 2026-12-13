@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Outer amber hexagon -->
+  <polygon points="64,10 111,37 111,91 64,118 17,91 17,37"
+           fill="none" stroke="#f59e0b" stroke-width="11"
+           stroke-linejoin="round" />
+  <!-- Dark inner ring -->
+  <polygon points="64,23 99,43 99,85 64,105 29,85 29,43"
+           fill="#141310" stroke="#141310" stroke-width="4"
+           stroke-linejoin="round" />
+  <!-- Middle cyan hexagon -->
+  <polygon points="64,29 94,46.5 94,81.5 64,99 34,81.5 34,46.5"
+           fill="none" stroke="#38bdf8" stroke-width="7.5"
+           stroke-linejoin="round" />
+  <!-- Inner dark core -->
+  <polygon points="64,39 85,51.5 85,76.5 64,89 43,76.5 43,51.5"
+           fill="#1b1f26" />
+  <!-- Center gold/yellow core dot -->
+  <circle cx="64" cy="64" r="11" fill="#facc15" />
+</svg>
