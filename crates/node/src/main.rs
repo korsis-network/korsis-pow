@@ -517,27 +517,70 @@ async fn peer_matches_local_block(
     identity: &NodeIdentity,
     allow_private: bool,
 ) -> bool {
+    peer_block_matches(store, peer, height, identity, allow_private)
+        .await
+        .unwrap_or(false)
+}
+
+static REORG_DIVERGENCE_COOLDOWN: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::OnceLock::new();
+
+fn reorg_cooldown_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
+    REORG_DIVERGENCE_COOLDOWN
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn peer_in_reorg_cooldown(peer: &str) -> bool {
+    let Ok(mut map) = reorg_cooldown_map().lock() else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    map.retain(|_, until| *until > now);
+    map.get(peer).is_some_and(|until| *until > now)
+}
+
+fn mark_peer_reorg_cooldown(peer: &str, secs: u64) {
+    if let Ok(mut map) = reorg_cooldown_map().lock() {
+        map.insert(
+            peer.to_string(),
+            std::time::Instant::now() + std::time::Duration::from_secs(secs),
+        );
+    }
+}
+
+/// Kobold patch (skip dead peers): like `peer_matches_local_block`, but `None` when the peer
+/// did not answer, so a dead peer is skipped instead of being treated as diverged.
+async fn peer_block_matches(
+    store: &ChainStore,
+    peer: &str,
+    height: u64,
+    identity: &NodeIdentity,
+    allow_private: bool,
+) -> Option<bool> {
     if height == 0 {
-        return true;
+        return Some(true);
     }
     let local_hash = match store.load_block(height) {
         Ok(Some(b)) => b.pow_hash,
-        Ok(None) => return false,
+        Ok(None) => return Some(false),
         Err(e) => {
             tracing::error!(
                 "Storage error loading local block #{} for peer comparison: {}",
                 height,
                 e
             );
-            return false;
+            return Some(false);
         }
     };
-    match request_blocks_from_peer(peer, height, 1, identity, allow_private).await {
-        Some(batch) => batch
-            .first()
-            .is_some_and(|b| b.header.height == height && b.pow_hash == local_hash),
-        None => false,
-    }
+    request_blocks_from_peer(peer, height, 1, identity, allow_private)
+        .await
+        .map(|batch| {
+            batch
+                .first()
+                .is_some_and(|b| b.header.height == height && b.pow_hash == local_hash)
+        })
 }
 
 /// Binary-search Lowest Common Ancestor within `[cur_h - MAX_REORG_DEPTH ..= cur_h]` in <= 10 RTTs.
@@ -590,12 +633,18 @@ async fn sync_and_discover_peers(
         .collect();
 
     for peer in peer_list {
-        announce_port_to_peer(&peer, listen_port, identity, cfg.devnet).await;
-        if let Some(discovered) = request_peers_from_peer(&peer, identity, cfg.devnet).await {
-            for p in discovered {
-                let _ = insert_peer_capped(peers, p, cfg.devnet);
-            }
+        if peer_in_reorg_cooldown(&peer) {
+            continue;
         }
+        // Kobold patch (skip dead peers): a peer that does not answer is skipped for the rest
+        // of this pass (it used to cost ~70 s of timeouts per pass, holding the sync lock).
+        let Some(discovered) = request_peers_from_peer(&peer, identity, cfg.devnet).await else {
+            continue;
+        };
+        for p in discovered {
+            let _ = insert_peer_capped(peers, p, cfg.devnet);
+        }
+        announce_port_to_peer(&peer, listen_port, identity, cfg.devnet).await;
 
         // 1. Streaming tip extension (works for BOTH fresh IBD cur_h == 0 and incremental sync,
         //    with ZERO 50,000-block ceiling and ZERO premature `count < 200` exit).
@@ -745,11 +794,13 @@ async fn sync_and_discover_peers(
             let l = ledger.read().unwrap_or_else(|e| e.into_inner());
             (l.height, l.cumulative_work)
         };
-        if !needs_lca_reorg
-            && post_h > 0
-            && !peer_matches_local_block(store, &peer, post_h, identity, cfg.devnet).await
-        {
-            needs_lca_reorg = true;
+        if !needs_lca_reorg && post_h > 0 {
+            // Kobold patch (skip dead peers): no answer = skip this peer, not "diverged".
+            match peer_block_matches(store, &peer, post_h, identity, cfg.devnet).await {
+                Some(true) => {}
+                Some(false) => needs_lca_reorg = true,
+                None => continue,
+            }
         }
         if !needs_lca_reorg {
             continue;
@@ -763,6 +814,7 @@ async fn sync_and_discover_peers(
                 MAX_REORG_DEPTH,
                 post_h
             );
+            mark_peer_reorg_cooldown(&peer, 600);
             continue;
         };
 
