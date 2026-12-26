@@ -450,30 +450,58 @@ fn verify_block_header_and_pow(
     expected_target: [u8; 32],
     pow_cfg: PowConfig,
 ) -> bool {
-    if block.header.height != expected_height || block.header.prev_hash != expected_prev_hash {
-        return false;
+    check_block_header_and_pow(
+        block,
+        expected_height,
+        expected_prev_hash,
+        min_ts,
+        expected_target,
+        pow_cfg,
+    )
+    .is_ok()
+}
+
+fn check_block_header_and_pow(
+    block: &Block,
+    expected_height: u64,
+    expected_prev_hash: [u8; 32],
+    min_ts: u64,
+    expected_target: [u8; 32],
+    pow_cfg: PowConfig,
+) -> Result<(), &'static str> {
+    if block.header.height != expected_height {
+        return Err("height");
+    }
+    if block.header.prev_hash != expected_prev_hash {
+        return Err("parent");
     }
     if block.transactions.len() > MAX_TXS_PER_BLOCK || block.encoded_size() > MAX_BLOCK_BYTES {
-        return false;
+        return Err("block_limits");
     }
     let max_ts = now_unix().saturating_add(MAX_FUTURE_DRIFT_SECS);
-    // Strict MTP inequality unconditionally (no `min_ts > 0` bypass, blocking ts == 0 chains).
-    if block.header.timestamp <= min_ts || block.header.timestamp > max_ts {
-        return false;
+    if block.header.timestamp <= min_ts {
+        return Err("median_time");
+    }
+    if block.header.timestamp > max_ts {
+        return Err("future_time");
     }
     if block.header.target != expected_target {
-        return false;
+        return Err("target");
     }
     if compute_tx_root(&block.transactions) != block.header.tx_root {
-        return false;
+        return Err("tx_root");
     }
     if compute_witness_root(&block.transactions) != block.header.witness_root {
-        return false;
+        return Err("witness_root");
     }
-    let Ok(calc_hash) = korsis_pow_hash(&block.header, pow_cfg) else {
-        return false;
-    };
-    calc_hash == block.pow_hash && hash_meets_target(&calc_hash, &block.header.target)
+    let calc_hash = korsis_pow_hash(&block.header, pow_cfg).map_err(|_| "local_pow_error")?;
+    if calc_hash != block.pow_hash {
+        return Err("hash_mismatch");
+    }
+    if !hash_meets_target(&calc_hash, &block.header.target) {
+        return Err("insufficient_work");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -510,18 +538,6 @@ struct ChainConfig {
     genesis_anchor: [u8; 32],
 }
 
-async fn peer_matches_local_block(
-    store: &ChainStore,
-    peer: &str,
-    height: u64,
-    identity: &NodeIdentity,
-    allow_private: bool,
-) -> bool {
-    peer_block_matches(store, peer, height, identity, allow_private)
-        .await
-        .unwrap_or(false)
-}
-
 static REORG_DIVERGENCE_COOLDOWN: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
 > = std::sync::OnceLock::new();
@@ -550,64 +566,85 @@ fn mark_peer_reorg_cooldown(peer: &str, secs: u64) {
     }
 }
 
-/// Kobold patch (skip dead peers): like `peer_matches_local_block`, but `None` when the peer
-/// did not answer, so a dead peer is skipped instead of being treated as diverged.
-async fn peer_block_matches(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Comparison {
+    Same,
+    Different,
+    Empty,
+    Unavailable,
+}
+
+fn compare_reply(height: u64, hash: [u8; 32], reply: Option<&[Block]>) -> Comparison {
+    match reply {
+        Some([]) => Comparison::Empty,
+        Some([b]) if b.header.height == height => {
+            if b.pow_hash == hash {
+                Comparison::Same
+            } else {
+                Comparison::Different
+            }
+        }
+        _ => Comparison::Unavailable,
+    }
+}
+
+async fn compare_peer_block(
     store: &ChainStore,
     peer: &str,
     height: u64,
     identity: &NodeIdentity,
     allow_private: bool,
-) -> Option<bool> {
-    if height == 0 {
-        return Some(true);
-    }
-    let local_hash = match store.load_block(height) {
+) -> Comparison {
+    let hash = match store.load_block(height) {
         Ok(Some(b)) => b.pow_hash,
-        Ok(None) => return Some(false),
+        Ok(None) => {
+            tracing::error!("Missing canonical block #{} during peer comparison", height);
+            return Comparison::Unavailable;
+        }
         Err(e) => {
-            tracing::error!(
-                "Storage error loading local block #{} for peer comparison: {}",
-                height,
-                e
-            );
-            return Some(false);
+            tracing::error!("Storage error comparing block #{}: {}", height, e);
+            return Comparison::Unavailable;
         }
     };
-    request_blocks_from_peer(peer, height, 1, identity, allow_private)
-        .await
-        .map(|batch| {
-            batch
-                .first()
-                .is_some_and(|b| b.header.height == height && b.pow_hash == local_hash)
-        })
+    let reply = request_blocks_from_peer(peer, height, 1, identity, allow_private).await;
+    compare_reply(height, hash, reply.as_deref())
 }
 
-/// Binary-search Lowest Common Ancestor within `[cur_h - MAX_REORG_DEPTH ..= cur_h]` in <= 10 RTTs.
-async fn find_lca_height(
-    store: &ChainStore,
-    peer: &str,
-    cur_h: u64,
-    identity: &NodeIdentity,
-    allow_private: bool,
-) -> Option<u64> {
-    let floor_h = cur_h.saturating_sub(MAX_REORG_DEPTH);
-    if floor_h > 0 && !peer_matches_local_block(store, peer, floor_h, identity, allow_private).await
-    {
-        return None;
-    }
-    let mut lo = floor_h;
+#[derive(Debug, PartialEq, Eq)]
+enum Ancestor {
+    Found(u64),
+    FloorMismatch,
+    Inconclusive,
+}
+
+// Only a different hash at the requested floor can trigger the divergence cooldown.
+// Empty replies can bound the height of a shorter branch. They are not timeouts.
+async fn find_lca_height<F, Fut>(cur_h: u64, mut probe: F) -> Ancestor
+where
+    F: FnMut(u64) -> Fut,
+    Fut: std::future::Future<Output = Comparison>,
+{
+    let mut lo = cur_h.saturating_sub(MAX_REORG_DEPTH);
     let mut hi = cur_h;
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        if peer_matches_local_block(store, peer, mid, identity, allow_private).await {
-            lo = mid;
-        } else {
-            hi = mid - 1;
+    if lo > 0 {
+        match probe(lo).await {
+            Comparison::Same => {}
+            Comparison::Different => return Ancestor::FloorMismatch,
+            _ => return Ancestor::Inconclusive,
         }
     }
-    Some(lo)
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        match probe(mid).await {
+            Comparison::Same => lo = mid,
+            Comparison::Different | Comparison::Empty => hi = mid - 1,
+            Comparison::Unavailable => return Ancestor::Inconclusive,
+        }
+    }
+    Ancestor::Found(lo)
 }
+
+const DISCOVERY_CONCURRENCY: usize = 4;
 
 #[allow(clippy::too_many_arguments)]
 async fn sync_and_discover_peers(
@@ -632,15 +669,33 @@ async fn sync_and_discover_peers(
         .cloned()
         .collect();
 
-    for peer in peer_list {
-        if peer_in_reorg_cooldown(&peer) {
-            continue;
+    // Overlap only the initial GetPeers calls. Keep all staging and chain writes serial.
+    let started = std::time::Instant::now();
+    let total = peer_list.len();
+    let mut responsive = 0usize;
+    let mut pending = peer_list.into_iter().filter(|p| !peer_in_reorg_cooldown(p));
+    let mut probes = tokio::task::JoinSet::new();
+    loop {
+        while probes.len() < DISCOVERY_CONCURRENCY {
+            let Some(peer) = pending.next() else { break };
+            let id = identity.clone();
+            probes.spawn(async move {
+                let answer = request_peers_from_peer(&peer, &id, cfg.devnet).await;
+                (peer, answer)
+            });
         }
-        // Kobold patch (skip dead peers): a peer that does not answer is skipped for the rest
-        // of this pass (it used to cost ~70 s of timeouts per pass, holding the sync lock).
-        let Some(discovered) = request_peers_from_peer(&peer, identity, cfg.devnet).await else {
-            continue;
+        let Some(result) = probes.join_next().await else {
+            break;
         };
+        let (peer, discovered) = match result {
+            Ok((peer, Some(discovered))) => (peer, discovered),
+            Ok((_, None)) => continue,
+            Err(e) => {
+                tracing::warn!("Peer discovery task failed: {}", e);
+                continue;
+            }
+        };
+        responsive += 1;
         for p in discovered {
             let _ = insert_peer_capped(peers, p, cfg.devnet);
         }
@@ -795,11 +850,10 @@ async fn sync_and_discover_peers(
             (l.height, l.cumulative_work)
         };
         if !needs_lca_reorg && post_h > 0 {
-            // Kobold patch (skip dead peers): no answer = skip this peer, not "diverged".
-            match peer_block_matches(store, &peer, post_h, identity, cfg.devnet).await {
-                Some(true) => {}
-                Some(false) => needs_lca_reorg = true,
-                None => continue,
+            match compare_peer_block(store, &peer, post_h, identity, cfg.devnet).await {
+                Comparison::Same | Comparison::Unavailable => continue,
+                // A shorter chain could still carry more work.
+                Comparison::Different | Comparison::Empty => needs_lca_reorg = true,
             }
         }
         if !needs_lca_reorg {
@@ -807,15 +861,29 @@ async fn sync_and_discover_peers(
         }
 
         // 2. Binary-search LCA partial reorg (works cleanly at ANY height, past 50,000+).
-        let Some(lca_h) = find_lca_height(store, &peer, post_h, identity, cfg.devnet).await else {
-            tracing::warn!(
-                "Peer {} diverged beyond MAX_REORG_DEPTH ({}) from height {}",
-                peer,
-                MAX_REORG_DEPTH,
-                post_h
-            );
-            mark_peer_reorg_cooldown(&peer, 600);
-            continue;
+        let lca_h = match find_lca_height(post_h, |h| {
+            compare_peer_block(store, &peer, h, identity, cfg.devnet)
+        })
+        .await
+        {
+            Ancestor::Found(h) => h,
+            Ancestor::Inconclusive => {
+                tracing::debug!(
+                    "Inconclusive ancestor search from {} at height {}",
+                    peer,
+                    post_h
+                );
+                continue;
+            }
+            Ancestor::FloorMismatch => {
+                tracing::warn!(
+                    "Peer {} returned a different block at rollback floor {}",
+                    peer,
+                    post_h.saturating_sub(MAX_REORG_DEPTH)
+                );
+                mark_peer_reorg_cooldown(&peer, 600);
+                continue;
+            }
         };
 
         let base_state = if lca_h == 0 {
@@ -879,16 +947,13 @@ async fn sync_and_discover_peers(
                                 Some(lca_h),
                             )
                             .map_err(|e| e.to_string())?;
-                            if !verify_block_header_and_pow(
-                                &b,
-                                expected_h,
-                                st_in.last_block_hash,
-                                min_ts,
-                                exp_target,
-                                cfg.pow_cfg,
-                            ) {
-                                return Err("fork block failed header/PoW verification".to_string());
-                            }
+                            check_block_header_and_pow(
+                                &b, expected_h, st_in.last_block_hash, min_ts, exp_target, cfg.pow_cfg,
+                            ).map_err(|reason| format!(
+                                "fork block failed header/PoW verification: reason={} height={} hash={} parent={} expected_parent={} lca={}",
+                                reason, expected_h, hex::encode(b.pow_hash), hex::encode(b.header.prev_hash),
+                                hex::encode(st_in.last_block_hash), lca_h
+                            ))?;
                             let work_delta = block_work(&b.header.target);
                             let undo = st_in
                                 .apply_block_in_place(&b, cfg.chain_id, work_delta)
@@ -955,17 +1020,14 @@ async fn sync_and_discover_peers(
             } else if working_state.cumulative_work > l.cumulative_work
                 && working_state.cumulative_work > post_work
             {
-                tracing::info!(
-                    "LCA REORG from {} (lca={}): height {} -> {} (work {} -> {})",
-                    peer,
-                    lca_h,
-                    l.height,
-                    working_state.height,
-                    l.cumulative_work,
-                    working_state.cumulative_work
-                );
                 match store.commit_staged_reorg(lca_h, working_state.height, &working_state) {
                     Ok(()) => {
+                        tracing::info!(
+                            "LCA REORG from {} (lca={}): height {} -> {} (work {} -> {}) committed rollback={} added={} old_tip={} new_tip={} lca_hash={}",
+                            peer, lca_h, l.height, working_state.height, l.cumulative_work,
+                            working_state.cumulative_work, current_rollback, working_state.height.saturating_sub(lca_h),
+                            hex::encode(l.last_block_hash), hex::encode(working_state.last_block_hash), hex::encode(expected_lca_hash)
+                        );
                         *l = working_state.clone();
                         drop(l);
                         mempool
@@ -988,6 +1050,12 @@ async fn sync_and_discover_peers(
             tracing::warn!("Failed to clear rejected fork staging: {}", e);
         }
     }
+    tracing::info!(
+        "Sync pass complete: elapsed_ms={} peers={} responsive={}",
+        started.elapsed().as_millis(),
+        total,
+        responsive
+    );
 }
 
 /// Operator-invoked deep canonical database verification (`--verify-db`).
@@ -1191,7 +1259,7 @@ async fn run_node() -> Result<(), String> {
     let peers = Arc::new(RwLock::new(initial_peers));
     let total_hashes = Arc::new(AtomicU64::new(0));
     let miner_interrupt = Arc::new(AtomicBool::new(false));
-    let last_sync_unix = Arc::new(AtomicU64::new(0));
+    let sync_requested = Arc::new(tokio::sync::Notify::new());
     let sync_lock = Arc::new(tokio::sync::Mutex::new(()));
     let tx_validation_semaphore = Arc::new(Semaphore::new(MAX_NODE_TX_VALIDATIONS));
     let (p2p_tx, mut p2p_rx) = broadcast::channel::<P2pMessage>(256);
@@ -1233,9 +1301,18 @@ async fn run_node() -> Result<(), String> {
         let hb_int = miner_interrupt.clone();
         let hb_id = node_identity.clone();
         let hb_sync = sync_lock.clone();
+        let wake = sync_requested.clone();
         tokio::spawn(async move {
+            let mut next_start = tokio::time::Instant::now();
             loop {
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                // Notify retains one permit if competing gossip arrives during a pass.
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                    _ = wake.notified() => {
+                        tokio::time::sleep_until(next_start).await;
+                    }
+                }
+                next_start = tokio::time::Instant::now() + Duration::from_secs(SYNC_COOLDOWN_SECS);
                 sync_and_discover_peers(
                     &hb_peers,
                     &hb_ledger,
@@ -1248,6 +1325,7 @@ async fn run_node() -> Result<(), String> {
                     &hb_sync,
                 )
                 .await;
+                tokio::time::sleep_until(next_start).await;
             }
         });
     }
@@ -1259,8 +1337,6 @@ async fn run_node() -> Result<(), String> {
         let p2p_interrupt = miner_interrupt.clone();
         let p2p_peers = peers.clone();
         let p2p_id = node_identity.clone();
-        let p2p_last_sync = last_sync_unix.clone();
-        let p2p_sync = sync_lock.clone();
         let tx_val_sem = tx_validation_semaphore.clone();
         tokio::spawn(async move {
             loop {
@@ -1420,41 +1496,8 @@ async fn run_node() -> Result<(), String> {
                                 }
                             }
                         } else if block.header.height >= cur_h && block.pow_hash != cur_hash {
-                            // Handles BOTH higher tips AND competing tips at equal height (offloaded off p2p_rx).
-                            let now = now_unix();
-                            let prev = p2p_last_sync.load(Ordering::Relaxed);
-                            if now.saturating_sub(prev) >= SYNC_COOLDOWN_SECS
-                                && p2p_last_sync
-                                    .compare_exchange(
-                                        prev,
-                                        now,
-                                        Ordering::SeqCst,
-                                        Ordering::Relaxed,
-                                    )
-                                    .is_ok()
-                            {
-                                let s_peers = p2p_peers.clone();
-                                let s_ledger = p2p_ledger.clone();
-                                let s_mp = p2p_mp.clone();
-                                let s_store = p2p_store.clone();
-                                let s_int = p2p_interrupt.clone();
-                                let s_id = p2p_id.clone();
-                                let s_lock = p2p_sync.clone();
-                                tokio::spawn(async move {
-                                    sync_and_discover_peers(
-                                        &s_peers,
-                                        &s_ledger,
-                                        &s_mp,
-                                        &s_store,
-                                        &s_int,
-                                        &s_id,
-                                        listen_port,
-                                        chain_cfg,
-                                        &s_lock,
-                                    )
-                                    .await;
-                                });
-                            }
+                            // One worker handles heartbeat and competing tips without a queue of full passes.
+                            sync_requested.notify_one();
                         }
                     }
                     _ => {}
@@ -1815,6 +1858,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn ancestor_timeout_never_becomes_a_mismatch() {
+        use std::future::ready;
+        let tip = 11_011;
+        let floor = tip - MAX_REORG_DEPTH;
+        for absent in [Comparison::Unavailable, Comparison::Empty] {
+            assert_eq!(
+                find_lca_height(tip, |_| ready(absent)).await,
+                Ancestor::Inconclusive
+            );
+        }
+        assert_eq!(
+            find_lca_height(tip, |_| ready(Comparison::Different)).await,
+            Ancestor::FloorMismatch
+        );
+        let mut calls = 0;
+        let outcome = find_lca_height(tip, |h| {
+            calls += 1;
+            ready(if h == floor {
+                Comparison::Same
+            } else {
+                Comparison::Unavailable
+            })
+        })
+        .await;
+        assert_eq!(outcome, Ancestor::Inconclusive);
+        assert_eq!(calls, 2);
+    }
+
+    #[tokio::test]
+    async fn ancestor_at_boundary_and_on_shorter_branches() {
+        let tip = 11_011;
+        for (lca, remote_tip) in [
+            (10_995, 11_012),
+            (tip - MAX_REORG_DEPTH, tip),
+            (10_995, 11_000),
+            (11_000, 11_000),
+            (tip, tip),
+        ] {
+            let found = find_lca_height(tip, |h| {
+                std::future::ready(if h > remote_tip {
+                    Comparison::Empty
+                } else if h > lca {
+                    Comparison::Different
+                } else {
+                    Comparison::Same
+                })
+            })
+            .await;
+            assert_eq!(found, Ancestor::Found(lca));
+        }
+    }
+
     #[test]
     fn test_node_rejects_zero_timestamp_future_drift_and_bad_pow() {
         let dir = std::env::temp_dir().join(format!("korsis-node-t2-{}", std::process::id()));
@@ -1826,8 +1922,34 @@ mod tests {
         let miner = Keypair::generate_ml_dsa_65().unwrap();
 
         let (mut blk, _) = mine_test_block(&store, &st, vec![], miner.address(), now_unix(), cfg);
+        let original_ts = blk.header.timestamp;
+        let valid = std::slice::from_ref(&blk);
+        assert_eq!(
+            compare_reply(1, blk.pow_hash, None),
+            Comparison::Unavailable
+        );
+        assert_eq!(compare_reply(1, blk.pow_hash, Some(&[])), Comparison::Empty);
+        assert_eq!(
+            compare_reply(2, blk.pow_hash, Some(valid)),
+            Comparison::Unavailable
+        );
+        assert_eq!(
+            compare_reply(1, blk.pow_hash, Some(valid)),
+            Comparison::Same
+        );
+        let mut other = blk.pow_hash;
+        other[0] ^= 1;
+        assert_eq!(compare_reply(1, other, Some(valid)), Comparison::Different);
+        assert_eq!(
+            compare_reply(1, other, Some(&[blk.clone(), blk.clone()])),
+            Comparison::Unavailable
+        );
+        let check =
+            |b: &Block| check_block_header_and_pow(b, 1, [0u8; 32], 0, b.header.target, cfg);
+        assert_eq!(check(&blk), Ok(()));
         // Zero timestamp rejected even at Block #1 (min_ts == 0).
         blk.header.timestamp = 0;
+        assert_eq!(check(&blk), Err("median_time"));
         assert!(!verify_block_header_and_pow(
             &blk,
             1,
@@ -1838,6 +1960,7 @@ mod tests {
         ));
         // Future drift > MAX_FUTURE_DRIFT_SECS (600s) rejected.
         blk.header.timestamp = now_unix() + MAX_FUTURE_DRIFT_SECS + 10;
+        assert_eq!(check(&blk), Err("future_time"));
         assert!(!verify_block_header_and_pow(
             &blk,
             1,
@@ -1847,8 +1970,9 @@ mod tests {
             cfg
         ));
         // Corrupted pow_hash rejected.
-        blk.header.timestamp = now_unix();
+        blk.header.timestamp = original_ts;
         blk.pow_hash[0] ^= 0xFF;
+        assert_eq!(check(&blk), Err("hash_mismatch"));
         assert!(!verify_block_header_and_pow(
             &blk,
             1,
