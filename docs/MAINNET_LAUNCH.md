@@ -22,7 +22,7 @@ Required fields validated fail-closed by `korsis-node --launch-config <path>` (u
 | `project` | `"Korsis (KRSS)"` |
 | `network` | `"mainnet"` (or `"devnet"` when running `--devnet`) |
 | `chain_id` | `0x4B520000` (`1263665152`) for mainnet; `0x4B520001` for devnet |
-| `software_version` | `"1.0.1"` (must match node package version) |
+| `software_version` | `"1.0.1"` is the original launch version. Node v1.0.2 also accepts its own package version. Keep the original published file unchanged. |
 | `p2p_protocol_version` | `3` |
 | `btc_target_height` | Predetermined Bitcoin block height (`>= 1` on mainnet) |
 | `genesis_anchor` | 64-character lowercase hex Bitcoin block hash (non-zero on mainnet) |
