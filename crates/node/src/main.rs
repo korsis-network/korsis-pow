@@ -1,3 +1,4 @@
+mod peer_cache;
 use clap::{Parser, ValueEnum};
 use korsis_cryptography::Address;
 use korsis_networking::{
@@ -19,6 +20,7 @@ use korsis_rpc::{
     MAX_NODE_TX_VALIDATIONS,
 };
 use korsis_storage::{ChainStore, StorageError, MAX_REORG_DEPTH};
+use peer_cache::PeerCache;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -42,7 +44,8 @@ enum NetworkArg {
 #[derive(Parser)]
 #[command(
     name = "korsis-node",
-    about = "Korsis (KRSS) v1.0.1 Zero-Premine Post-Quantum PoW Node & CPU Miner"
+    version,
+    about = "Korsis (KRSS) Zero-Premine Post-Quantum PoW Node & CPU Miner"
 )]
 struct Args {
     #[arg(long, default_value = "./korsis-pow-data")]
@@ -239,7 +242,8 @@ fn parse_and_validate_launch_config(
         ));
     }
     let software_version = parse_toml_str(req("software_version")?, "software_version")?;
-    if software_version != env!("CARGO_PKG_VERSION") {
+    // The published genesis document records the original launch release.
+    if software_version != "1.0.1" && software_version != env!("CARGO_PKG_VERSION") {
         return Err(format!(
             "launch config software_version mismatch: file has '{software_version}', node is '{}'",
             env!("CARGO_PKG_VERSION")
@@ -657,6 +661,7 @@ async fn sync_and_discover_peers(
     listen_port: u16,
     cfg: ChainConfig,
     sync_lock: &Arc<tokio::sync::Mutex<()>>,
+    cache: &mut PeerCache,
 ) {
     let Ok(_guard) = sync_lock.try_lock() else {
         return;
@@ -851,7 +856,11 @@ async fn sync_and_discover_peers(
         };
         if !needs_lca_reorg && post_h > 0 {
             match compare_peer_block(store, &peer, post_h, identity, cfg.devnet).await {
-                Comparison::Same | Comparison::Unavailable => continue,
+                Comparison::Same => {
+                    cache.remember(&peer);
+                    continue;
+                }
+                Comparison::Unavailable => continue,
                 // A shorter chain could still carry more work.
                 Comparison::Different | Comparison::Empty => needs_lca_reorg = true,
             }
@@ -1028,6 +1037,7 @@ async fn sync_and_discover_peers(
                             working_state.cumulative_work, current_rollback, working_state.height.saturating_sub(lca_h),
                             hex::encode(l.last_block_hash), hex::encode(working_state.last_block_hash), hex::encode(expected_lca_hash)
                         );
+                        cache.remember(&peer);
                         *l = working_state.clone();
                         drop(l);
                         mempool
@@ -1050,6 +1060,7 @@ async fn sync_and_discover_peers(
             tracing::warn!("Failed to clear rejected fork staging: {}", e);
         }
     }
+    cache.flush().await;
     tracing::info!(
         "Sync pass complete: elapsed_ms={} peers={} responsive={}",
         started.elapsed().as_millis(),
@@ -1271,6 +1282,7 @@ async fn run_node() -> Result<(), String> {
         genesis_anchor: effective_genesis_anchor,
     };
 
+    let mut peer_cache = PeerCache::open(&args.data_dir, chain_cfg, &peers);
     tokio::spawn(serve_p2p_listener(
         p2p_listener,
         p2p_tx.clone(),
@@ -1290,6 +1302,7 @@ async fn run_node() -> Result<(), String> {
         listen_port,
         chain_cfg,
         &sync_lock,
+        &mut peer_cache,
     )
     .await;
 
@@ -1323,6 +1336,7 @@ async fn run_node() -> Result<(), String> {
                     listen_port,
                     chain_cfg,
                     &hb_sync,
+                    &mut peer_cache,
                 )
                 .await;
                 tokio::time::sleep_until(next_start).await;
@@ -1737,7 +1751,8 @@ async fn run_node() -> Result<(), String> {
         cors_allow_origin,
     };
     tracing::info!(
-        "Korsis (KRSS) v1.0.1 RPC listening on http://{}",
+        "Korsis (KRSS) v{} RPC listening on http://{}",
+        env!("CARGO_PKG_VERSION"),
         args.rpc_addr
     );
     axum::serve(rpc_listener, build_router(rpc_state))
@@ -2204,10 +2219,14 @@ mod tests {
                     0,
                     chain_cfg,
                     &sync_lock_a,
+                    &mut PeerCache::open(&dir_a, chain_cfg, &peers_a),
                 )
                 .await;
 
                 server_task.abort();
+                let restarted = RwLock::default();
+                PeerCache::open(&dir_a, chain_cfg, &restarted);
+                assert_eq!(*restarted.read().unwrap(), *peers_a.read().unwrap());
                 let final_a = ledger_a.read().unwrap().clone();
                 assert_eq!(final_a.height, 4);
                 assert_eq!(final_a.last_block_hash, st_b.last_block_hash);
