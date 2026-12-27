@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-cryptography"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fips204",
  "fips205",
@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-protocol"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bincode",
  "korsis-cryptography",
@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-wasm-wallet"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fips204",
  "fips205",
