@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.2] - Peer recovery and synchronization
+
+- Keep a pending sync request when a competing block arrives during a pass. Query up to four peer lists concurrently and continue to serialize chain writes.
+- Treat missing ancestor replies as inconclusive. Log committed rollback depth, replacement blocks, tip hashes and cumulative work after a successful database commit.
+- Remember up to 16 recently responsive peer endpoints across restarts. Recheck all peers and blocks through the existing protocol.
+- Update fips204 to 0.5.2 in the native and browser wallet lockfiles.
+- Keep the original published v1.0.1 launch file. The database schema, block validation rules, cumulative work selection and 1,000-block rollback limit are unchanged.
+
 ## [1.0.1] - 2026-12-06
 - **Keyed Storage Schema v2 & Canonical Integrity:** Replaced monolithic ledger serialization with individually keyed `redb` state tables (`state_meta`, `state_accounts`, `state_capabilities`, `state_pubkeys`, `state_unvaults`), fail-closed `schema_version = 2` startup checks, centralized height-0 genesis invariants, exact cumulative PoW work validation (`prev_cumulative_work.saturating_add(block_work(&target))`), MVCC-atomic `load_state_snapshot`, and operator `--verify-db` full-chain audits.
 - **O(1)-RAM Disk-Staged Reorgs:** Replaced full-state snapshot cloning with compact reverse `BlockUndo` deltas (`MAX_REORG_DEPTH = 1,000`), unified incremental `apply_block_in_place` + `commit_block_with_undo`, disk-backed fork staging with atomic `commit_staged_reorg`, and final write-lock revalidation of rollback depth and LCA canonicality.

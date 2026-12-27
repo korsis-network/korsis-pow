@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-cryptography"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fips204",
  "fips205",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-networking"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes-gcm",
  "bincode",
@@ -748,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-node"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "axum",
  "clap",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-pow"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "argon2",
  "korsis-cryptography",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-protocol"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bincode",
  "korsis-cryptography",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-rpc"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "axum",
  "hex",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-storage"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bincode",
  "korsis-cryptography",
@@ -818,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "korsis-wallet"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes-gcm",
  "argon2",

@@ -1,4 +1,4 @@
-# Korsis (`KRSS`) — v1.0.1
+# Korsis (`KRSS`) — v1.0.2
 
 Zero-premine, 21M-cap, post-quantum Layer-1 blockchain in Rust built on the NIST PQC suite:
 
@@ -7,6 +7,16 @@ Zero-premine, 21M-cap, post-quantum Layer-1 blockchain in Rust built on the NIST
 - **NIST FIPS 205 (`SLH-DSA-SHA2-128s`):** Stateless hash-based fallback and zero-balance opt-in timelocked escrow clawback independent of lattice assumptions.
 - **Native L1 Custody Primitives:** Consensus-enforced `SpendingCapability` fixed-epoch allowances (`grant-allowance` / `delegate-spend` / `revoke-allowance`) and opt-in timelocked escrows (`start-unvault` / `finalize-unvault` / `clawback-unvault`) with capped escrow/delegate fees and zero-tombstone revocation.
 - **KorsisHash-v1 & ASERT-2D Fair Launch:** Zero-allocation per-thread memory-hardened PoW (`Argon2id` 16 MiB + `SHA3-256`), pure-integer **ASERT-2D** difficulty adjustment, strict `MTP_11 < timestamp <= now + 600s` bounds, domain-separated binary Merkle `tx_root` and `witness_root`, and `--genesis-anchor` for a verifiable ~7-day (+1,008 Bitcoin blocks, launched upon dual-explorer hash agreement).
+
+## Upgrading a node from v1.0.1
+
+Verify the archive and package checksums. Keep a copy of the prior binary. Stop the node cleanly, replace the binary, then restart with the same data directory, launch file and arguments. Keep the original published launch file unchanged. Check `korsis-node --version`, the local health endpoint and the journal for increasing work and responsive peers.
+
+The first startup has no saved peers. Keep using `--peers <host:port>` for independently operated peers you know, repeating the flag per endpoint. A seed receiving blocks can still have zero outbound responses. The `responsive` count in a sync pass measures replies to peer-list requests. It does not measure hash rate or prove tip agreement.
+
+The local file `sync-peers-v1.txt` in the data directory stores up to 16 endpoints, one per IP, after direct tip agreement or a committed reorganization. Entries expire after seven days. The node checks chain ID, protocol version, genesis anchor and address policy before reuse. The file contains peer addresses. Keep it private and omit it from support posts. To discard the hints, stop the node and move only this file aside.
+
+For [issue #14](https://github.com/korsis-network/korsis-pow/issues/14), compare matched 24–48 hour periods before and after upgrading. Record the build, UTC time range, pool blocks found and how many became stale. Count unique stale blocks divided by all blocks the pool found using the same confirmation window. Separately report the deepest committed rollback, responsive peers and a block height and hash that another node can check. Redact peer addresses and credentials.
 
 ## Architecture & Verification
 - **Storage & Reorgs (Schema v2):** Embedded copy-on-write B-tree persistence (`redb`) using individually keyed state tables (`state_meta`, `state_accounts`, `state_capabilities`, `state_pubkeys`, `state_unvaults`), persisted `genesis_anchor` (mandatory non-zero on mainnet init), compact `BlockUndo` reverse deltas (`MAX_REORG_DEPTH = 1,000`), bounded `load_block_range_bounded`, unlimited-height streaming IBD, and O(1)-RAM disk-backed fork staging with atomic `commit_staged_reorg`.
