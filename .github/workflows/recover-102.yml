@@ -1,0 +1,131 @@
+name: Korsis v1.0.2 Apple Silicon recovery
+on:
+  push:
+    branches: ["build/v1.0.2-macos15"]
+    paths: [".github/workflows/recover-102.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RELEASE_SHA: dc40479f6c374fb3db3a5df862c00e6d22d963c8
+  GH_REPO: korsis-network/korsis-pow
+
+jobs:
+  build-native:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, artifact: korsis-macos-apple-silicon, ext: "" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dc40479f6c374fb3db3a5df862c00e6d22d963c8
+          persist-credentials: false
+      - name: Check release source and native Apple Silicon runner
+        run: |
+          test "$(git rev-parse HEAD)" = "dc40479f6c374fb3db3a5df862c00e6d22d963c8"
+          test "$(uname -m)" = arm64
+          shasum -a 256 -c SHA256SUMS.txt
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked --workspace
+      - name: Run compiled release-binary rehearsal on Unix runners
+        if: runner.os != 'Windows'
+        run: bash scripts/test_local_rehearsal.sh
+      - shell: bash
+        run: |
+          set -euo pipefail
+          pkg_dir="dist/${{ matrix.artifact }}"
+          mkdir -p "$pkg_dir"
+          cp "target/release/korsis-node${{ matrix.ext }}" \
+             "target/release/korsis-wallet${{ matrix.ext }}" \
+             README.md LICENSE docs/MAINNET_LAUNCH.md "$pkg_dir/"
+          (
+            cd "$pkg_dir"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "korsis-node${{ matrix.ext }}" "korsis-wallet${{ matrix.ext }}" README.md LICENSE MAINNET_LAUNCH.md > PACKAGE_SHA256SUMS.txt
+              sha256sum -c PACKAGE_SHA256SUMS.txt
+            else
+              shasum -a 256 "korsis-node${{ matrix.ext }}" "korsis-wallet${{ matrix.ext }}" README.md LICENSE MAINNET_LAUNCH.md > PACKAGE_SHA256SUMS.txt
+              shasum -a 256 -c PACKAGE_SHA256SUMS.txt
+            fi
+          )
+          cd dist
+          COPYFILE_DISABLE=1 tar -czf "${{ matrix.artifact }}.tar.gz" "${{ matrix.artifact }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${{ matrix.artifact }}.tar.gz" > "${{ matrix.artifact }}.tar.gz.sha256"
+          else
+            shasum -a 256 "${{ matrix.artifact }}.tar.gz" > "${{ matrix.artifact }}.tar.gz.sha256"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.artifact }}
+          path: |
+            dist/${{ matrix.artifact }}.tar.gz
+            dist/${{ matrix.artifact }}.tar.gz.sha256
+
+  verify-artifacts:
+    needs: build-native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dc40479f6c374fb3db3a5df862c00e6d22d963c8
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-korsis-macos-apple-silicon
+          path: release-assets
+      - name: Reuse successful packages from the same release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 52039717966 --json headSha --jq .headSha)" = "$RELEASE_SHA"
+          gh api "repos/$GH_REPO/actions/artifacts/17948560763/zip" > "$RUNNER_TEMP/17948560763.zip"
+          echo "3ee69c2aec00f4233690d5aae522422796f3ac528d43f2e1efc5e90ae259fab9  $RUNNER_TEMP/17948560763.zip" | sha256sum -c -
+          unzip -n "$RUNNER_TEMP/17948560763.zip" -d release-assets
+          gh api "repos/$GH_REPO/actions/artifacts/17948236544/zip" > "$RUNNER_TEMP/17948236544.zip"
+          echo "3cf36c36779a2047e6fe57475fb524e50defb35f72561cbaeca385e4a36fd108  $RUNNER_TEMP/17948236544.zip" | sha256sum -c -
+          unzip -n "$RUNNER_TEMP/17948236544.zip" -d release-assets
+          gh api "repos/$GH_REPO/actions/artifacts/17946679919/zip" > "$RUNNER_TEMP/17946679919.zip"
+          echo "4d56c66150b3f639a32848bfe52ee3bdf15a809956230cdf2d459428addae48e  $RUNNER_TEMP/17946679919.zip" | sha256sum -c -
+          unzip -n "$RUNNER_TEMP/17946679919.zip" -d release-assets
+      - name: Verify all four packages and manifests
+        run: |
+          set -euo pipefail
+          test "$(find release-assets -type f | wc -l)" -eq 8
+          bash scripts/verify_release_artifacts.sh --dir release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-korsis-102
+          path: release-assets/*
+          if-no-files-found: error
+
+  attach-to-prerelease:
+    needs: verify-artifacts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-korsis-102
+          path: release-assets
+      - name: Attach verified packages only to the existing empty v1.0.2 prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v1.0.2" --jq .sha)" = "$RELEASE_SHA"
+          test "$(gh release view v1.0.2 --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view v1.0.2 --json assets --jq '.assets | length')" = 0
+          gh release upload v1.0.2 release-assets/*.tar.gz release-assets/*.tar.gz.sha256
+          test "$(gh release view v1.0.2 --json assets --jq '.assets | length')" = 8
